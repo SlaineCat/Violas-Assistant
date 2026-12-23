@@ -1,0 +1,25 @@
+# Local build and distribution artifacts
+/build/
+/dist/
+/.lwjgl/
+/.dsh-progress/
+*.class
+*.jar
+*.msav
+*.log
+*.tmp
+*.bak
+
+# Local IDE, machine and provider settings
+.idea/
+.vscode/
+*.iml
+.gradle/
+.dsh/
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+Thumbs.db
+.DS_Store
