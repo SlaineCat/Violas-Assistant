@@ -1,10 +1,16 @@
 # Viola's Assistant · 0.7.0
 
-**[这是 Viola 改的吗？查看玩家功能表](FEATURES.md)** · 按现象查找默认行为、开关、恢复方式及与原版的区别。
+## 本项目采用 AI 辅助开发（Vibe Coding）
+
+**失序负责需求、设计和实机验收，ChatGPT 6.3 Astra 参与代码实现、测试和文档编写。**
+
+**Built with AI using a vibe coding workflow.** Eleveslaine directs the project and tests it in game. ChatGPT 6.3 Astra contributes code, tests and documentation.
+
+作者 / Author: 失序 / Eleveslaine + ChatGPT 6.3 Astra
+
+[下载最新版 / Latest release](https://github.com/SlaineCat/Violas-Assistant/releases/latest) · [玩家功能表](FEATURES.md) · [English quick start](#english-quick-start)
 
 ![薇欧拉](icon.png)
-
-作者 / Author: **Eleveslaine（失序）**
 
 ## English quick start
 
