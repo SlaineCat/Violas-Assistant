@@ -21,7 +21,7 @@ try {
             if ($LASTEXITCODE) { throw "Test failed: $runtime" }
             & java -cp "$runtime;$out;build/checks" viola.SectorRoundChecks
             if ($LASTEXITCODE) { throw "Sector snapshot test failed: $runtime" }
-            foreach ($suite in 'CoverageChecks','PlacementFadeChecks','ViolaMenuChecks','HudLanguageChecks','ChallengeBrowserChecks','ChallengeTechChecks','ChallengePreviewChecks','ChallengeDifficultyChecks','ChallengeChecks') {
+            foreach ($suite in 'CoverageChecks','CoverageRingsChecks','CourierChecks','CourierProcessorChecks','CourierAirspaceChecks','CourierBlueprintChecks','PlacementFadeChecks','ViolaMenuChecks','HudLanguageChecks','ChallengeBrowserChecks','ChallengeTechChecks','ChallengePreviewChecks','ChallengeDifficultyChecks','ChallengeChecks') {
                 & java -ea -cp "$runtime;$out;build/checks" "viola.$suite"
                 if ($LASTEXITCODE) { throw "$suite failed: $runtime" }
             }

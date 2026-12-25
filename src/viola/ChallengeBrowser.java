@@ -25,7 +25,8 @@ import static viola.Lang.t;
 
 /** A menu-only browser. Never use campaign names, saves or exploration for these cards. */
 final class ChallengeBrowser {
-    private static final int size=256;
+    // Render-thread only. Keep no dialog, world generator or worker alive between visits.
+    private static final TextureCache cards=new TextureCache(64),details=new TextureCache(4);
     private static ChallengeBrowser current;
     private static Cons<Sector> installedChoice;
     static void open(){
@@ -43,7 +44,10 @@ final class ChallengeBrowser {
         };
         ui.custom.shown(attach);
         Events.on(ResizeEvent.class,e->{if(ui.custom.isShown())attach.run();});
-        Events.on(DisposeEvent.class,e->{if(current!=null)current.close();});
+        Events.on(DisposeEvent.class,e->{
+            if(current!=null)current.close();
+            cards.trim(0);details.trim(0);
+        });
     }
     static void hide(){if(current!=null)current.dialog.hide();}
     static CompletableFuture<byte[]> fresh(Sector s){
@@ -76,25 +80,55 @@ final class ChallengeBrowser {
         }
     }
 
+    static final class TextureCache {
+        private final LinkedHashMap<Sector,TextureRegion> regions=new LinkedHashMap<>(16,.75f,true);
+        private final int capacity;
+        TextureCache(int capacity){this.capacity=capacity;}
+        TextureRegion get(Sector s){return regions.get(s);}
+        void put(Sector s,ChallengePreview image){
+            var old=regions.put(s,upload(image));
+            if(old!=null)old.texture.dispose();
+        }
+        void trim(int limit){
+            if(regions.size()<=limit)return;
+            var it=regions.values().iterator();
+            while(regions.size()>limit){it.next().texture.dispose();it.remove();}
+        }
+    }
     // Rendering offers only visible cards; a busy worker never receives a backlog.
     static final class Previews {
         private final Function<Sector,CompletableFuture<ChallengePreview>> load;
-        private final Set<Sector> attempted=new HashSet<>();
+        private final TextureCache cache;
+        private final Set<Sector> failed=new HashSet<>();
+        private int visible;
         private CompletableFuture<ChallengePreview> pending;
         private Sector target;
         private boolean closed;
-        Previews(Function<Sector,CompletableFuture<ChallengePreview>> load){this.load=load;}
-        void request(Sector s){
-            if(closed||pending!=null||!attempted.add(s))return;
-            target=s;pending=load.apply(s);
+        Previews(TextureCache cache,Function<Sector,CompletableFuture<ChallengePreview>> load){
+            this.cache=cache;this.load=load;
         }
-        void poll(BiConsumer<Sector,ChallengePreview> upload){
-            if(pending==null||!pending.isDone())return;
-            try{upload.accept(target,pending.join());}
-            catch(RuntimeException|LinkageError e){Log.warn("Viola: preview unavailable for @ #@: @",target.planet.name,target.id,e);}
-            finally{pending=null;target=null;}
+        TextureRegion request(Sector s,boolean settled){
+            if(closed)return null;
+            visible++;
+            var region=cache.get(s);
+            if(region==null&&settled&&pending==null&&!failed.contains(s)){
+                target=s;pending=load.apply(s);
+            }
+            return region;
         }
-        void close(){closed=true;pending=null;target=null;attempted.clear();}
+        void poll(){
+            if(closed)return;
+            if(pending!=null&&pending.isDone()){
+                try{cache.put(target,pending.join());}
+                catch(RuntimeException|LinkageError e){
+                    failed.add(target);
+                    Log.warn("Viola: preview unavailable for @ #@: @",target.planet.name,target.id,e);
+                }finally{pending=null;target=null;}
+            }
+            // A very large viewport must not evict and re-request its own first row every frame.
+            cache.trim(Math.max(cache.capacity,visible));visible=0;
+        }
+        void close(){closed=true;pending=null;target=null;failed.clear();cache.trim(cache.capacity);}
     }
     private final BaseDialog dialog=new BaseDialog(t("区块挑战","Sector Challenge"));
     private final Table grid=new Table();
@@ -106,6 +140,7 @@ final class ChallengeBrowser {
             boolean sticky=pinned(inline.parent==grid,getVisualScrollY(),grid.getHeight(),inline.y,inline.getHeight());
             namedHeader.visible=inline.visible=!sticky;
             numberHeader.visible=sticky;
+            settled=Core.scene.getDialog()==dialog&&Time.millis()>=settledAt;
             super.draw();
             // The fixed row draws next. Match the actual viewport, including scrollbar and skin insets.
             float right=inline.parent==grid?inline.x+inline.getWidth():grid.getWidth()-Scl.scl(8);
@@ -122,11 +157,11 @@ final class ChallengeBrowser {
     private final SortBar namedBar=new SortBar(namedOrder,this::rebuild);
     private final SortBar inline=new SortBar(numberOrder,()->rebuild(true));
     private final SortBar pinnedBar=new SortBar(numberOrder,()->rebuild(true));
-    private final Previews previews=new Previews(s->maps.image(s,size)),large=new Previews(s->maps.image(s,ChallengePreview.maxSide));
-    private final Map<Sector,TextureRegion> textures=new HashMap<>();
-    private final Map<Sector,TextureRegion> enlarged=new LinkedHashMap<>(8,.75f,true);
+    private final Previews previews=new Previews(cards,s->maps.image(s,ChallengePreview.cardSide));
+    private final Previews large=new Previews(details,s->maps.image(s,ChallengePreview.maxSide));
     private float lastScroll;
     private long settledAt;
+    private boolean settled;
     private final Vec2 position=new Vec2();
     private int columns;
 
@@ -160,32 +195,22 @@ final class ChallengeBrowser {
             if(columns!=count){columns=count;rebuild(true);}
             float scroll=pane.getVisualScrollY();
             if(Math.abs(lastScroll-scroll)>1f){lastScroll=scroll;settledAt=Time.millis()+90;}
-            previews.poll((s,image)->textures.put(s,upload(image)));
-            large.poll((s,image)->{
-                enlarged.put(s,upload(image));
-                if(enlarged.size()>4){
-                    Sector oldest=enlarged.keySet().iterator().next();
-                    enlarged.remove(oldest).texture.dispose();large.attempted.remove(oldest);
-                }
-            });
+            previews.poll();large.poll();
         });
     }
     private void close(){
         if(current!=this)return;
         current=null;previews.close();large.close();maps.close();grid.clearChildren();
-        for(var region:textures.values())region.texture.dispose();
-        for(var region:enlarged.values())region.texture.dispose();
-        textures.clear();enlarged.clear();
     }
-    private TextureRegion upload(ChallengePreview image){
-        int w=image.width();
-        Pixmap data=new Pixmap(w,image.height());
+    private static TextureRegion upload(ChallengePreview image){
+        Pixmap data=new Pixmap(image.width(),image.height());
         try{
-            int[] pixels=image.pixels();
-            for(int i=0;i<pixels.length;i++)data.setRaw(i%w,i/w,pixels[i]);
+            data.getPixels().asIntBuffer().put(image.pixels());
             Texture texture=new Texture(data);
-            texture.setFilter(Texture.TextureFilter.linear);
-            return new TextureRegion(texture);
+            try{
+                texture.setFilter(Texture.TextureFilter.linear);
+                return new TextureRegion(texture);
+            }catch(RuntimeException|LinkageError failure){texture.dispose();throw failure;}
         }finally{data.dispose();}
     }
     static boolean inView(float x,float y,float w,float h,float width,float height){
@@ -200,12 +225,8 @@ final class ChallengeBrowser {
                     localToAscendantCoordinates(pane,position.setZero());
                     if(!inView(position.x,position.y,getWidth(),getHeight(),pane.getWidth(),pane.getHeight()))return;
                 }
-                TextureRegion region=(big?enlarged:textures).get(s);
-                if(region==null){
-                    if(big)large.request(s);
-                    else if(Core.scene.getDialog()==dialog&&Time.millis()>=settledAt)previews.request(s);
-                    region=big?textures.get(s):null;
-                }
+                TextureRegion region=big?large.request(s,true):previews.request(s,settled);
+                if(big&&region==null)region=cards.get(s);
                 if(region!=null){
                     if(shown!=region)setDrawable(shown=region);
                     super.draw();

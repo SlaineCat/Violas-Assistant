@@ -20,7 +20,7 @@ final class PlacementFade {
     private float x,y,radius2,progress,strength,fire,units,effects,bullets;
     private PlacementFadeGroup view;
     private Vertices vertices;
-    private boolean failed,entities,hoverRange;
+    private boolean failed,entities,hoverRange,linkUnits;
     private PlacementFadeRange range;
 
     void install(){
@@ -37,25 +37,32 @@ final class PlacementFade {
         if(state==null || !state.isGame() || control==null || control.input==null){progress=0;return;}
         try{
             var in=control.input;
-            boolean active=placing(in.isPlacing(),in.isUsingSchematic(),in.isBreaking()) && !Core.scene.hasMouse();
-            if(!active && progress==0)return;
+            boolean overWorld=!Core.scene.hasMouse();
+            if(!overWorld && progress==0)return;
             var mouse=Core.input.mouseWorld();
-            entities=advance(active,mouse.x,mouse.y,Core.graphics.getDeltaTime());
+            boolean building=overWorld && placing(in.isPlacing(),in.isUsingSchematic(),in.isBreaking());
+            boolean linking=overWorld && !building && LinkFade.at(mouse.x,mouse.y,false);
+            if(!building && !linking && progress==0)return;
+            entities=advance(building || linking,linking,mouse.x,mouse.y,Core.graphics.getDeltaTime());
         }catch(RuntimeException | LinkageError e){progress=0;if(!failed)disable(e);}
     }
     static boolean placing(boolean block,boolean schematic,boolean breaking){return !breaking && (block || schematic);}
     private static float smooth(float f){return f*f*(3-2*f);}
     private static float reduction(String key,int fallback){return (100-Mathf.clamp(Core.settings.getInt(key,fallback),0,100))/100f;}
 
-    boolean advance(boolean active,float mx,float my,float seconds){
+    static boolean yieldClick(float worldX,float worldY){return LinkFade.at(worldX,worldY,true);}
+
+    boolean advance(boolean active,float mx,float my,float seconds){return advance(active,false,mx,my,seconds);}
+    boolean advance(boolean active,boolean linking,float mx,float my,float seconds){
         int radius=Mathf.clamp(Core.settings.getInt("va-fade-radius",8),0,100)*tilesize;
         if(!Core.settings.getBool("va-fade-enabled",true) || radius==0){progress=0;return false;}
         // Real time, including while paused. Release at the last placement point, not over the UI.
-        if(active){x=mx;y=my;}
+        if(active){x=mx;y=my;linkUnits=linking;}
         progress=Mathf.clamp(progress+(active?1:-1)*Math.max(0,seconds)/.16f);
         if(progress==0)return false;
         radius2=radius*radius;strength=smooth(progress);
-        fire=reduction("va-fade-fire",0);units=reduction("va-fade-units",100);
+        fire=reduction("va-fade-fire",0);
+        units=linkUnits?reduction("va-fade-link-units",0):reduction("va-fade-units",100);
         effects=reduction("va-fade-effects",100);bullets=reduction("va-fade-bullets",100);
         return fire+units+effects+bullets>0;
     }

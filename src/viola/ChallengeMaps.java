@@ -56,22 +56,40 @@ final class ChallengeMaps implements AutoCloseable {
     // Worker only. Reuse the last native raster even when the cache directory is read-only.
     private Path lastFile;
     private ChallengePreview lastImage;
+    private ChallengePreview.Stamp lastStamp;
+    private boolean persisted;
+    // Worker counters, sampled after completion by headless regression checks.
+    int cardHits,nativeReads,downscales,rasters;
     CompletableFuture<int[]> preview(Sector s,int size){return image(s,size).thenApply(ChallengePreview::pixels);}
     CompletableFuture<ChallengePreview> image(Sector s,int size){
         if(size<1||size>ChallengePreview.maxSide)throw new IllegalArgumentException("Preview size: "+size);
         boolean e=s.planet==Planets.erekir;int id=s.id;
         Path file=ChallengePreview.path(root,version,e,id);
         return CompletableFuture.supplyAsync(()->{
-            if(!file.equals(lastFile)){
+            boolean card=size==ChallengePreview.cardSide;
+            var stamp=ChallengePreview.Stamp.read(file);
+            if(card&&stamp!=null){
+                var cached=ChallengePreview.load(ChallengePreview.cardPath(file),stamp);
+                if(cached!=null){cardHits++;return cached;}
+            }
+            if(!file.equals(lastFile)||!java.util.Objects.equals(stamp,lastStamp)){
+                nativeReads++;
                 var source=ChallengePreview.load(file);
                 if(source==null){
+                    rasters++;
                     var data=(Object[])generate("raster",e,id);
                     source=new ChallengePreview((int)data[0],(int)data[1],(int[])data[2]);
-                    source.save(file);
-                }
-                lastFile=file;lastImage=source;
+                    persisted=source.save(file);
+                    if(persisted)stamp=ChallengePreview.Stamp.read(file);
+                }else persisted=true;
+                lastFile=file;lastImage=source;lastStamp=stamp;
             }
-            return lastImage.fit(size);
+            var result=lastImage.fit(size);
+            if(result!=lastImage){
+                downscales++;
+                if(card&&persisted&&lastStamp!=null)result.save(ChallengePreview.cardPath(file),lastStamp);
+            }
+            return result;
         },worker);
     }
     private Object generate(String method,boolean e,int id){

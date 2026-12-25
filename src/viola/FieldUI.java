@@ -51,9 +51,8 @@ final class FieldUI {
                     r.check(Lang.t("热力填充","Heatmap"),s.fill,v->{s.fill=v;s.changed();});
                     r.check(Lang.t("等高线","Contours"),s.contours,v->{s.contours=v;s.changed();}).row();
                     r.check(Lang.t("计入规划","Include plans"),s.plans,v->{s.plans=v;s.changed();}).disabled(b->s.metric==0||s.filtered());
-                    r.check(Lang.t("集群框","Clusters"),s.showPanels,v->{s.showPanels=v;s.changed();}).row();
-                    r.check(Lang.t("附近统计","Local stats"),s.hover,v->{s.hover=v;s.changed();});
-                    r.button(Lang.t("全电网","All grids"),s::clearNetwork).disabled(b->!s.filtered());
+                    r.check(Lang.t("附近统计","Local stats"),s.hover,v->{s.hover=v;s.changed();}).row();
+                    r.button(Lang.t("全电网","All grids"),s::clearNetwork).colspan(2).disabled(b->!s.filtered());
                 }).row();
                 body.collapser(t2->t2.left().label(()->s.resource==null?"[accent]"+s.networkLabel+"[]"+
                     Brief.text(Lang.t("  筛选 ","  Filter: "),Lang.t("  指向电力建筑按 ","  Hover over a power building and press "))+s.networkKey():

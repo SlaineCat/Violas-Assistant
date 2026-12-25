@@ -14,6 +14,7 @@ final class OverlayShape {
     private static final int[] dx = {1,0,-1,0}, dy = {0,1,0,-1};
     final Rect bounds = new Rect();
     final List<float[]> loops = new ArrayList<>();
+    final List<Rect> footprints = new ArrayList<>();
     final FloatSeq runs = new FloatSeq(), links = new FloatSeq();
     private final int[] sites;
     private final boolean round;
@@ -36,6 +37,7 @@ final class OverlayShape {
             Flow.Site s = list.get(i);
             int x=s.left(), y=s.bottom(), n=s.block.size;
             sites[2*i]=s.key(); sites[2*i+1]=n;
+            footprints.add(new Rect(world(x),world(y),n*tilesize,n*tilesize));
             left=Math.min(left,x); bottom=Math.min(bottom,y);
             right=Math.max(right,x+n); top=Math.max(top,y+n);
             for(int a=x; a<x+n; a++) for(int b=y; b<y+n; b++) cells.add(pack(a,b));

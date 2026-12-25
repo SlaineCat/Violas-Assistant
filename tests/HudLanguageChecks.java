@@ -15,6 +15,26 @@ public final class HudLanguageChecks {
         Pref(String name){super(name);}
         @Override public void add(SettingsTable table){}
     }
+    private static void requiredHints(boolean english){
+        var mixer=new Pref(MixerFix.key);
+        String fullTitle=mixer.title;
+        String expected=english?"Vanilla requires capturing Facility 32 M. Eleveslaine believes this goes against the map's intended design.\nWith this option on, landing at Facility 32 M counts. Other research requirements still apply.":
+            "原版要求占领工业区 32M。失序认为这不符合地图的设计意图。\n开启后改为「着陆区块：工业区 32M」，其他研究条件不变。";
+        for(boolean compact:new boolean[]{true,false,true}){
+            Core.settings.put(Brief.key,compact);Brief.apply(mixer);
+            var delivery=new Pref(Courier.enabled);Brief.apply(delivery);
+            assert new Pref("va-courier-title").title.equals(english?"“Courier Service”":"“外卖平台”");
+            assert new Pref("va-courier-resume").title.equals(english?"Resume deliveries":"恢复配送");
+            assert delivery.title.contains(english?"mild cheat":"轻度作弊");
+            assert delivery.description.contains(english?"inactive":"仍停用");
+            assert CoverageTabs.Page.RADAR.label().equals(english?"Radar":"雷达");
+            assert Coverage.radarLegend().contains(english?(compact?"Maximum":"Dashed"):(compact?"最大探测":"虚线"));
+            assert expected.equals(mixer.description):"Missing player-required mixer tooltip: "+mixer.description;
+            assert compact!=fullTitle.equals(mixer.title):"Only the mixer title should change";
+            assert QuickEntry.hint().equals(english?"Quick Save/Load: save before a major decision so you can roll back.":"快速 Save/Load，在重大决策前可以回档。");
+        }
+        Core.settings.remove(Brief.key);
+    }
     public static void main(String[] args){
         if(!HudLanguageChecks.class.desiredAssertionStatus())throw new AssertionError("Run with -ea");
         Core.settings=new Settings();
@@ -24,11 +44,11 @@ public final class HudLanguageChecks {
         assert FieldUI.hudTitle("","",null).endsWith("未绑定[]");
         Fi base=new Fi("bundles/bundle");
         Core.bundle=I18NBundle.createBundle(base,Locale.ROOT,"UTF-8");
-        assert !Lang.en();
+        assert !Lang.en();requiredHints(false);
         var zh=Core.bundle.getProperties();
         assert zh.get("setting.va-brief.name").equals("Viola 使用更简洁的UI");
         Core.bundle=I18NBundle.createBundle(base,Locale.ENGLISH,"UTF-8");
-        assert Core.bundle.getLocale().equals(Locale.ENGLISH);
+        assert Core.bundle.getLocale().equals(Locale.ENGLISH);requiredHints(true);
         var en=Core.bundle.getProperties();
         assert zh.size==en.size;
         for(var key:zh.keys()){
@@ -56,18 +76,18 @@ public final class HudLanguageChecks {
         assert field.local(0,0).contains("+5  -2 /s");
         assert PanelLayout.warningText(DangerMap.GUN|DangerMap.DROP).contains("spawn");
         var map=new CoverageMap();map.normal=1.5f;map.phase=2.25f;map.dome=2.5f;map.pending=3;
-        var shortLegend=Coverage.speedLegend(map);
+        var shortLegend=Coverage.speedLegend(map,true);
         assert shortLegend[1][0].endsWith("×2.25");
         assert Coverage.summary(map,false).contains("Pending 3")&&!Coverage.summary(map,true).contains("Pending");
         map.low=1.2f;map.high=1.4f;
-        assert Coverage.legend(map,false).contains("×1.2")&&Coverage.legend(map,false).contains("×1.4");
-        assert Coverage.legend(map,true).contains("last second")&&!Coverage.legend(map,true).contains("×1.4");
+        assert Coverage.legend(map,false,true).contains("×1.2")&&Coverage.legend(map,false,true).contains("×1.4");
+        assert Coverage.legend(map,true,true).contains("last second")&&!Coverage.legend(map,true,true).contains("×1.4");
         String hint=Coverage.hint();assert hint.contains("Hover");
         Core.settings.put(Brief.key,false);Brief.apply(relative);
         assert relative.title.equals(full)&&relative.description!=null;
         assert Coverage.hint().contains("projector")&&!hint.equals(Coverage.hint());
-        assert !Coverage.speedLegend(map)[1][0].equals(shortLegend[1][0]);
-        assert Coverage.legend(map,false).contains("colored text")&&Coverage.legend(map,true).contains("Damaged");
+        assert !Coverage.speedLegend(map,true)[1][0].equals(shortLegend[1][0]);
+        assert Coverage.legend(map,false,true).contains("colored text")&&Coverage.legend(map,true,true).contains("Damaged");
         assert Brief.notice("joined","message").equals("message");
         System.out.println("HUD language checks passed: "+en.size+" bundle keys");
     }

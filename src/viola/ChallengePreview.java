@@ -7,7 +7,17 @@ import java.util.zip.*;
 
 /** Cache one checksummed, tile-resolution raster for both the card and the detail view. */
 record ChallengePreview(int width,int height,int[] pixels) {
-    static final int maxSide=1024;
+    static final int maxSide=1024,cardSide=256;
+    // Derived cards follow the v2 version/planet/sector namespace, never replace the native raster.
+    static Path cardPath(Path source){return source.resolveSibling("card1-"+cardSide+"-"+source.getFileName());}
+    record Stamp(long bytes,long modified){
+        static Stamp read(Path file){
+            try{
+                var a=Files.readAttributes(file,java.nio.file.attribute.BasicFileAttributes.class);
+                return new Stamp(a.size(),a.lastModifiedTime().to(java.util.concurrent.TimeUnit.NANOSECONDS));
+            }catch(IOException|SecurityException ignored){return null;}
+        }
+    }
     static Path path(Path root,String version,boolean erekir,int id){
         return root.resolve("viola-challenge-previews").resolve("v2-"+version)
             .resolve((erekir?"e":"s")+id+".gz");
@@ -30,17 +40,20 @@ record ChallengePreview(int width,int height,int[] pixels) {
         }
         return new ChallengePreview(w,h,out);
     }
-    static ChallengePreview load(Path file){
-        try(var source=Files.newInputStream(file);var in=new DataInputStream(new GZIPInputStream(source))){
+    static ChallengePreview load(Path file){return load(file,null);}
+    static ChallengePreview load(Path file,Stamp stamp){
+        try(var source=Files.newInputStream(file);var in=new DataInputStream(new GZIPInputStream(source,8192))){
+            if(stamp!=null&&(in.readLong()!=stamp.bytes||in.readLong()!=stamp.modified))return null;
             int w=in.readInt(),h=in.readInt();
-            if(w<=0||h<=0||Math.max(w,h)>maxSide)return null;
+            if(w<=0||h<=0||Math.max(w,h)>(stamp==null?maxSide:cardSide))return null;
             byte[] bytes=new byte[w*h*4];in.readFully(bytes);
             if(in.read()!=-1)return null; // Also forces gzip trailer/CRC verification.
             int[] pixels=new int[w*h];ByteBuffer.wrap(bytes).asIntBuffer().get(pixels);
             return new ChallengePreview(w,h,pixels);
         }catch(IOException|SecurityException ignored){return null;}
     }
-    void save(Path file){
+    boolean save(Path file){return save(file,null);}
+    boolean save(Path file,Stamp stamp){
         try{
             Files.createDirectories(file.getParent());
             Path temp=Files.createTempFile(file.getParent(),"preview-",".tmp");
@@ -48,12 +61,14 @@ record ChallengePreview(int width,int height,int[] pixels) {
                 try(var sink=Files.newOutputStream(temp);var out=new DataOutputStream(new GZIPOutputStream(sink){
                     {def.setLevel(Deflater.BEST_SPEED);}
                 })){
+                    if(stamp!=null){out.writeLong(stamp.bytes);out.writeLong(stamp.modified);}
                     out.writeInt(width);out.writeInt(height);
                     byte[] bytes=new byte[pixels.length*4];ByteBuffer.wrap(bytes).asIntBuffer().put(pixels);
                     out.write(bytes);
                 }
                 Files.move(temp,file,StandardCopyOption.REPLACE_EXISTING);
             }finally{Files.deleteIfExists(temp);}
-        }catch(IOException|SecurityException ignored){/* Read-only installations can still show the map. */}
+            return true;
+        }catch(IOException|SecurityException|ReadOnlyFileSystemException ignored){return false;}
     }
 }

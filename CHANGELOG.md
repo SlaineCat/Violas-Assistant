@@ -1,5 +1,76 @@
 # 版本记录
 
+## 0.7.11 · 外卖平台、范围规划与面板布局 / Courier Service, coverage and panel layout
+
+- 自 0.7.0 以来：新增可拖动、吸附并记住位置的生产面板、F2 顶部读数、雷达与治疗预估、智能超速视图，以及默认关闭的单人“外卖平台”。下方 0.7.1～0.7.10 为本次合入的开发阶段记录。
+- Since 0.7.0: draggable panels with saved layouts, an F2 selection HUD, radar and repair previews, contextual overdrive coverage and an optional single-player Courier Service. The development entries below are included in this release.
+
+- 修复读档后飞机有货却不再派送、核心满仓余货滞留、未施工的队列一直占用辅助机预留。单机记录可核验的在途航段，旧档可确认恢复空闲带货机或旧处理器坐标标记候选。
+- 单核心高负荷大超网络增加大载量机多站配送和星辉长短途轮换。运行率仍按实际工作时间计算。
+- Single-player saves retain verified courier manifests. Reuse surplus cargo, recover eligible legacy carriers with confirmation and balance long and short routes on busy dome networks.
+
+## 0.7.10 · 外卖接入、退役与避险（本地测试） / Courier integration and routing (local test)
+
+- 运行率下增加简要诊断和「恢复配送」。退役时返货并避开核心，途中让行并尝试绕过已知的对空威胁。
+- 扩展纯运输程序识别。旧处理器仍手动批量迁移；开启平台后，自动替换新粘贴副本中的可识别配送程序，蓝图详情按需标记。
+- Quick diagnostics and resume on the uptime HUD. Couriers return surplus, clear the core and avoid traffic and visible anti-air threats. Eligible delivery-only programs are backed up and replaced on paste without changing library originals.
+
+## 0.7.9 · 外卖保供、恢复配送与运行率（本地测试） / Courier reliability (local test)
+
+- 选中不再停止配送，明确下令或直接控制才让权。设置新增「恢复配送」。布局与侦测只显示近 3 分钟分类运行率，异常记录另见平台设置。
+- 先保障超速再省飞机，允许多机错峰接力同一物资，反复见底时提前派单。按游戏时间逐刻验证，而非只检查消耗时点。
+- Selection no longer interrupts deliveries. Resume interrupted couriers from settings. Track uptime by type over the recorded portion of the last three game minutes. Staggered deliveries prioritize keeping overdrive online.
+
+## 0.7.8 · 超速建造意图与“外卖平台”（本地测试） / Overdrive intent and courier service (local test)
+
+- 超速自动识别主体蓝图，跟随附近供电、运输和补投影，远处另开工程时收起。手动打开和切页优先。
+- 增加默认关闭的单人单位配送：处理器配置可存蓝图，支持五类投影器、真实核心取货、顺路多站、空闲单位限额与玩家让权。旧逻辑需识别、预览、确认才批量迁移，可逐台恢复备份。
+- Automatic coverage follows overdrive construction until work moves away. Manual choices win. Optional single-player couriers deliver real core stock to linked projectors. Review eligible programs before replacing them; backups travel with schematics.
+
+## 0.7.7 · 范围效果随建造栏切换（本地测试） / Contextual coverage (local test)
+
+- 单引号重新打开时优先超速，其次雷达、治疗。雷达显示已建和规划的最大探测范围。切换普通建筑后收起自动打开的治疗页，超速保持不变。
+- Reopening coverage prioritizes overdrive, radar, then repair. Radar shows maximum reach for built and planned sources. Switching to an ordinary block dismisses automatic repair coverage only.
+
+## 0.7.6 · 恢复指定悬停提示（本地测试） / Restored tooltips (local test)
+
+- 简洁与完整 UI 下，悬停「原版优化」的爆炸物混合器开关，均显示原版要求、失序的修改理由和着陆条件。恢复暂停菜单「Viola · 快速 SL」的悬停提示。研究、保存与回退逻辑不变。
+- Both compact and full UI now retain the Blast Mixer explanation and the Quick Save/Load tooltip. Research and save behavior are unchanged.
+
+## 0.7.5 · 选中集群与区块预览（本地测试） / Selected cluster and previews (local test)
+
+- F2 选中后，屏幕上方同步显示该组读数，避开暂停提示。副本不参与地图避让、不拦截点击，空处按 F2 取消。
+- 连接点附近自动淡化的缩放门槛改为每格 32 像素，可在 8～96 之间调整。已经选中连接起点时不受限制。
+- 区块挑战复用近期卡片和详情纹理，按需保存缩略图，减少重新打开时的原图读取、缩放和上传。不改变开局地图或存档。
+- F2 mirrors the selected cluster below the pause strip. Nearby link fading starts at 32 pixels per tile by default. Sector Challenge reuses recent textures and caches downscaled cards on disk.
+
+## 0.7.4 · 固定面板与治疗估算（本地测试） / Pinned panels and repair estimates (local test)
+
+- 手摆位置不再因 F3 合入、部分拆除、F9 或新规划而重置。长引线淡出；拖动网格按圆角矩形等距外扩，向外渐隐。
+- 「界面外观与排版」集中显示视觉设置。超速与修理预估共用可调呼吸不透明度，默认 36%～80%。
+- 放大后靠近可选终点的桥、质量驱动器、载荷发射器，或进入连接配置时，淡化附近遮挡。Alt 可临时拖动挡住连接点的框。
+- 修理显示受损时每秒可恢复的生命上限百分比，施工与规划也能预估。圆形相加，方形取强，不封顶。
+- Manual positions survive joins, partial removal and F9. Rounded grid edges fade out. Linkable bridges and launchers get a clear view. Repair projections show percent per second. Both coverage views share adjustable pulse opacity.
+
+## 0.7.3 · 范围规划（本地测试） / Coverage planning (local test)
+
+- 选择超速、穹顶或修复器自动打开对应视图，默认开。按战役生产解锁预估可选材料，F3 切换，单圈显示，可填充范围并调整透明度。
+- 施工、规划及未生效的加速用闪动底色预估，断电或未建成的投影器也参与。实测仍单独计算。
+- 资源流场取消「集群框」，统一由 F10 控制。拖动网格按框四边向外延伸，灰白线宽翻倍。
+- Selecting overdrive or repair blocks opens coverage. Preview unfinished and unpowered fields, toggle unlocked boosters with F3, and adjust area fill. F10 also controls panels in resource flow. Drag guides extend from the panel edges.
+
+## 0.7.2 · 面板排布和存档（本地测试） / Panel layout and saves (local test)
+
+- 单人存档恢复已建成建筑的手动分组、拆分和拖后位置。预览、隐藏和临时选择不保存。
+- 默认吸附距离 17.5 像素，支持相邻同边对齐。可切换按地图格线对齐，拖动时局部网格淡入淡出。整格宽高默认开启，按列保留峰值、整表居中。
+- Single-player saves remember manual groups and panel locations. Snap nearby edges or use the tile grid, with whole-tile sizing and a fading drag guide.
+
+## 0.7.1 · 生产统计框（本地测试） / Production panels (local test)
+
+- 跨度达到 48 格的集群优先居中。自动避让只看建筑实际占地和显示中的面板，F9 隐藏后其余自动框重新就近排列。
+- 鼠标左键拖动统计框，靠近另一框时贴边，继续往里拖可重叠。位置不写入存档。
+- Wide clusters now prefer the center. Hidden panels no longer occupy space. Drag panels to snap edges or push farther to overlap.
+
 ## 0.7.0 · 双语桌面版 / Bilingual desktop release
 
 - 中英文菜单、设置、按键、生产、流场、覆盖和快照。青蓝色主菜单入口，筛选标题居中，统一「战役主线」。

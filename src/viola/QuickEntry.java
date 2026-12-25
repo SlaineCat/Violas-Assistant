@@ -11,6 +11,9 @@ import arc.scene.ui.layout.Table;
 import static mindustry.Vars.*;
 
 final class QuickEntry{
+    static String hint(){
+        return Lang.t("快速 Save/Load，在重大决策前可以回档。","Quick Save/Load: save before a major decision so you can roll back.");
+    }
     static void install(Runnable quick,Runnable library){
         // PausedDialog's own shown listener clears and rebuilds cont first.
         ui.paused.shown(()->{
@@ -19,7 +22,7 @@ final class QuickEntry{
             var pair=splitHost(ui.paused.cont,e->e instanceof TextButton b&&
                 (host.contentEquals(b.getText())||invite.contentEquals(b.getText())));
             if(pair!=null){
-                pair.button(Lang.t("Viola · 快速 SL","Viola \u00b7 Quick Save/Load"),quick).visible(QuickEntry::canShow);
+                pair.button(Lang.t("Viola · 快速 SL","Viola \u00b7 Quick Save/Load"),quick).visible(QuickEntry::canShow).tooltip(hint());
             }
         });
         // The main menu owns ui.load; the pause menu has a separate LoadDialog.

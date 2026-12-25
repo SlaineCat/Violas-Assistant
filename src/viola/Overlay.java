@@ -20,16 +20,24 @@ public class Overlay {
     private final Map<Integer,Entry> cache=new HashMap<>();
     private final List<Entry> visible=new ArrayList<>();
     private final LabelSpace space=new LabelSpace();
-    private final List<Entry> entries=new ArrayList<>();
+    final List<Entry> entries=new ArrayList<>();
+    private final List<Entry> order=new ArrayList<>();
     private boolean arrange;
+    PanelLayout focus; // The HUD borrows this frame's measured table, never a second world entry.
+    private Entry drag,front;
+    private float grabX,grabY;
     private final Rect view=new Rect();
     private final Color oldColor=new Color(), oldMix=new Color();
     private int frame;
-    private float opacity,fill,unit;
+    private float opacity=1,fill,unit=3;
     private boolean actual,fadeEdges;
     private final PlacementFade fade;
-    public Overlay(){this(null);}
-    Overlay(PlacementFade fade){this.fade=fade;}
+    private final PanelMemory memory;
+    private final PanelGrid grid=new PanelGrid();
+    private final PanelGrid.Snap snap=new PanelGrid.Snap();
+    private boolean moved;
+    public Overlay(){this(null,null);}
+    Overlay(PlacementFade fade,PanelMemory memory){this.fade=fade;this.memory=memory;}
 
     static Color color(UnlockableContent resource){
         if(resource instanceof Item item) return item.color;
@@ -37,10 +45,17 @@ public class Overlay {
         return Pal.accent;
     }
 
-    private static final class Entry {
+    static final class Entry {
         OverlayShape shape;
+        Flow.Cluster cluster;
         int seen;
-        boolean selected,placed;
+        boolean selected,manual,production;
+        Entry contact;
+        boolean fixed(){return manual||contact!=null;}
+        boolean large(){
+            Rect b=shape.bounds;
+            return production&&Math.max(b.width,b.height)>=48*mindustry.Vars.tilesize;
+        }
         final PanelLayout layout=new PanelLayout();
         final Rect box=layout.box;
         final Color accent=layout.accent;
@@ -58,14 +73,76 @@ public class Overlay {
         return base;
     }
 
-    void reset(){cache.clear();entries.clear();visible.clear();space.clear();}
+    void reset(){focus=null;cache.clear();entries.clear();order.clear();visible.clear();space.clear();drag=front=null;grid.reset();}
+
+    Entry hit(float x,float y){
+        for(Entry e:visible)if(e.production&&e.box.contains(x,y)){
+            if(fade!=null&&!Core.input.alt()&&PlacementFade.yieldClick(x,y))return null;
+            return e;
+        }
+        return null;
+    }
+    boolean dragging(){return drag!=null;}
+    void begin(Entry e,float x,float y){
+        moved=false;drag=e;grabX=x-e.box.x;grabY=y-e.box.y;
+    }
+    void move(float x,float y,float range){
+        if(drag==null)return;
+        Rect box=drag.box;
+        // Always derive from the unsnapped pointer. Moving past the band releases the edge.
+        x-=grabX;y-=grabY;
+        if(!drag.manual&&x==box.x&&y==box.y)return;
+        front=drag;drag.manual=true;drag.contact=null;moved=true;
+        if(space.grid){box.setPosition(PanelGrid.edge(x),PanelGrid.edge(y));return;}
+        snap.start(box,x,y,range);
+        if(range>0)for(Entry e:entries)if(e!=drag&&e.production)snap.consider(e.box);
+        snap.apply(box);
+    }
+    void finish(){
+        if(drag!=null&&moved){
+            if(memory!=null)memory.remember(drag.cluster,drag.box.x,drag.box.y);
+            // Contact only holds the target while the dropped panel is still there.
+            for(Entry e:entries)if(e.production&&!e.manual&&touches(e,drag))e.contact=drag;
+            arrange();
+        }
+        drag=null;
+    }
+
+    void layout(List<Flow.Cluster> clusters,Flow.Cluster selected,Map<Integer,Threats.Alert> alerts,boolean round,Font font){
+        frame++;entries.clear();focus=null;arrange=space.grid!=PanelGrid.enabled();
+        if(arrange){space.grid=!space.grid;cache.clear();drag=front=null;grid.reset();}
+        if(selected!=null&&clusters.contains(selected))prepare(selected,true,round,font,alerts);
+        for(var c:clusters)if(c!=selected)prepare(c,false,round,font,alerts);
+        for(var alert:alerts.values())if(!alert.grouped)prepare(alert.single,false,round,font,alerts);
+        arrange|=cache.values().removeIf(e->e.seen!=frame);
+        if(drag!=null&&drag.seen!=frame)drag=null;
+        if(front!=null&&front.seen!=frame)front=null;
+        if(arrange)arrange();
+        if(front!=null&&entries.remove(front))entries.add(0,front);
+    }
+    private static boolean touches(Entry e,Entry other){
+        Rect b=other.box;
+        return e.box.overlaps(b.x-.01f,b.y-.01f,b.width+.02f,b.height+.02f);
+    }
+    void arrange(){
+        space.clear();order.clear();order.addAll(entries);
+        order.sort(Comparator.comparingDouble((Entry e)->e.shape.bounds.y).thenComparingDouble(e->e.shape.bounds.x));
+        for(Entry e:order){
+            Entry c=e.contact;
+            if(c!=null&&(c.seen!=frame||!c.manual||!touches(e,c)))e.contact=null;
+            if(e.fixed())space.reserve(e.box);
+        }
+        for(Entry e:order)if(!e.fixed()&&e.large())space.center(e.shape.bounds,e.box);
+        for(Entry e:order)for(Rect r:e.shape.footprints)space.reserve(r);
+        for(Entry e:order)if(!e.fixed()&&!e.large())space.place(e.shape.bounds,e.box,false);
+    }
 
     public void draw(List<Flow.Cluster> clusters,Flow.Cluster selected){
         draw(clusters,selected,Map.of());
     }
     void draw(List<Flow.Cluster> clusters,Flow.Cluster selected,Map<Integer,Threats.Alert> alerts){
-        visible.clear();entries.clear();arrange=false;
-        if(clusters.isEmpty()&&alerts.isEmpty()){cache.clear();return;}
+        visible.clear();
+        if(clusters.isEmpty()&&alerts.isEmpty()){reset();return;}
         boolean round=Core.settings.getBool("va-round",true);
         fill=Mathf.clamp(Core.settings.getInt("va-fill",5)/100f);
         opacity=Mathf.clamp(Core.settings.getInt("va-opacity",90)/100f);
@@ -83,17 +160,8 @@ public class Overlay {
             font.getData().setScale(unit*sy/font.getCapHeight());
             Draw.mixcol();
             Draw.z(Layer.overlayUI+.18f);
-            frame++;
-            if(selected!=null && clusters.contains(selected)) prepare(selected,true,round,font,alerts);
-            for(Flow.Cluster cluster:clusters) if(cluster!=selected) prepare(cluster,false,round,font,alerts);
-            for(var alert:alerts.values())if(!alert.grouped)prepare(alert.single,false,round,font,alerts);
-            arrange|=cache.values().removeIf(e->e.seen!=frame);
-            if(arrange){
-                space.clear();
-                for(Entry e:entries)space.reserve(e.shape.bounds);
-                entries.sort(Comparator.comparingDouble((Entry e)->e.shape.bounds.y).thenComparingDouble(e->e.shape.bounds.x));
-                for(Entry e:entries){space.place(e.shape.bounds,e.box,e.placed);e.placed=true;}
-            }
+            layout(clusters,selected,alerts,round,font);
+            grid.draw(drag!=null&&moved?drag.box:null);
             for(Entry e:entries)if(view.overlaps(e.shape.bounds)||view.overlaps(e.box))visible.add(e);
             fadeEdges=fade!=null&&Core.settings.getBool("va-fade-edges",false);
             boolean panels=fade!=null&&Core.settings.getBool("va-fade-panels",true);
@@ -114,9 +182,21 @@ public class Overlay {
     private void prepare(Flow.Cluster cluster,boolean selected,boolean round,Font font,Map<Integer,Threats.Alert> alerts){
         if(cluster.hidden || cluster.sites.isEmpty()) return;
         Entry e=cache.computeIfAbsent(cluster.sites.get(0).key(),k->new Entry());
-        e.seen=frame;
-        if(e.shape==null || !e.shape.matches(cluster.sites,round)){
-            e.shape=new OverlayShape(cluster.sites,round);e.placed=false;arrange=true;
+        boolean refreshed=e.cluster!=cluster;
+        e.seen=frame;e.cluster=cluster;
+        boolean production=!cluster.panels.isEmpty();
+        if(e.shape==null || e.production!=production || !e.shape.matches(cluster.sites,round)){
+            if(e==drag)drag=null;
+            if(e==front)front=null;
+            e.production=production;e.manual=false;e.contact=null;
+            e.shape=new OverlayShape(cluster.sites,round);arrange=true;refreshed=true;
+        }
+        if(refreshed&&production&&memory!=null&&e!=drag){
+            var p=memory.position(cluster);
+            if(p!=null){
+                arrange|=!e.manual||e.box.x!=p.x||e.box.y!=p.y;
+                e.manual=true;e.contact=null;e.box.setPosition(p.x,p.y);
+            }else if(e.manual&&cluster.built){e.manual=false;arrange=true;}
         }
         e.selected=selected;
         float w=e.box.width,h=e.box.height;
@@ -126,8 +206,10 @@ public class Overlay {
             risk|=a.flags;a.grouped=true;
         }
         e.layout.update(cluster,selected,font,unit,opacity,actual,risk);
+        if(selected&&production)focus=e.layout;
         if(w!=e.box.width||h!=e.box.height){
-            e.box.x+=(w-e.box.width)*.5f;arrange=true;
+            if(!e.fixed())e.box.x+=(w-e.box.width)*.5f;
+            arrange=true;
         }
         entries.add(e);
     }
@@ -153,6 +235,10 @@ public class Overlay {
         if(local)e.shape.strokeNear(fade,opacity);else e.shape.stroke();
     }
 
+    static float leaderAlpha(float dx,float dy){
+        float tiles=Mathf.sqrt(dx*dx+dy*dy)/mindustry.Vars.tilesize;
+        return Mathf.clamp((10f-tiles)/4f);
+    }
     private void leader(Entry e){
         if(e.box.width<=0) return;
         Rect b=e.shape.bounds, box=e.box;
@@ -161,8 +247,10 @@ public class Overlay {
         if(box.contains(x,y)) return;
         Lines.stroke(e.selected?.6f:.36f);
         float tx=Mathf.clamp(x,box.x,box.x+box.width),ty=Mathf.clamp(y,box.y,box.y+box.height);
-        Draw.color(e.accent,opacity*.82f);
-        if(fadeEdges)OverlayShape.segment(fade,opacity*.82f,x,y,tx,ty);
+        float alpha=opacity*.82f*(e.production?leaderAlpha(tx-x,ty-y):1f);
+        if(alpha<=0)return;
+        Draw.color(e.accent,alpha);
+        if(fadeEdges)OverlayShape.segment(fade,alpha,x,y,tx,ty);
         else Lines.line(x,y,tx,ty);
     }
 }

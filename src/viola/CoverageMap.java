@@ -15,6 +15,8 @@ import static mindustry.Vars.tilesize;
 /** Live buildings only. A source describes its current capacity, never a target's actual scale. */
 final class CoverageMap {
     final IdentityHashMap<Building,Source> sources=new IdentityHashMap<>(),best=new IdentityHashMap<>();
+    private final RepairRates repairs=new RepairRates();
+    float repair(Building b){return b.isHealSuppressed()?0:repairs.get(b);}
     private final Rect bounds=new Rect();
     float normal,phase,dome;
     float low,high;
@@ -27,7 +29,8 @@ final class CoverageMap {
         boolean unpowered(){
             return !running&&owner.enabled&&!suppressed()&&!idle()&&owner.power!=null&&owner.block.consPower!=null&&owner.power.status<=0;
         }
-        String status(){
+        String status(){return status(true);}
+        String status(boolean showFabric){
             String text;
             if(!owner.enabled)text=Lang.t("已禁用","Disabled");
             else if(suppressed())text=Lang.t("治疗受抑制","Repair suppressed");
@@ -35,7 +38,7 @@ final class CoverageMap {
             else if(unpowered())text=Lang.t("断电","No power");
             else if(!running&&owner.efficiency>0&&boost<=1&&owner instanceof OverdriveBuild)text=Lang.t("效能不足 · 无加速","Efficiency too low to boost");
             else text=running?Lang.t("运行中","Active"):Lang.t("未运行","Inactive");
-            return noFabric?text+Lang.t(" · 无相织布"," · No phase fabric"):text;
+            return showFabric&&noFabric?text+Lang.t(" · 无相织布"," · No phase fabric"):text;
         }
     }
     private static boolean missingFabric(Building b){
@@ -60,10 +63,9 @@ final class CoverageMap {
         }
         return null;
     }
-    static boolean eligible(Building b,boolean heal){return !b.block.privileged&&(heal||b.block.canOverdrive);}
+    static boolean eligible(Building b,boolean heal){return !(b instanceof mindustry.world.blocks.ConstructBlock.ConstructBuild)&&!b.block.privileged&&(heal||b.block.canOverdrive);}
     boolean healing(Building b){
-        Source s=best.get(b);
-        return s!=null&&s.running&&b.damaged()&&!b.isHealSuppressed();
+        return b.damaged()&&repair(b)>0;
     }
     boolean residual(Building b){
         Source s=best.get(b);
@@ -86,10 +88,10 @@ final class CoverageMap {
         if(tier>=0)return tier;
         return high<=low?6:4+Math.max(0,Math.min(4,Math.round(4*(scale-low)/(high-low))));
     }
-    void clear(){sources.clear();best.clear();low=Float.POSITIVE_INFINITY;high=0;total=gaps=pending=0;}
+    void clear(){sources.clear();best.clear();repairs.clear();low=Float.POSITIVE_INFINITY;high=0;total=gaps=pending=0;}
     // Between team summaries, revisit only projector groups that can reach visible footprints.
     void local(Team team,boolean heal,Rect view){
-        sources.clear();best.clear();
+        sources.clear();best.clear();repairs.clear();
         var data=team.data();if(data.buildingTree==null)return;
         for(var group:data.buildingTypes){
             var block=group.key;
@@ -108,10 +110,12 @@ final class CoverageMap {
     private void index(Building b,boolean heal){
         Source s=describe(b,heal);if(s==null)return;
         sources.put(b,s);
+        float rate=heal?RepairRates.live(b):0;
         // BlockIndexer.eachBlock: strict footprint intersection, then circular distance.
         bounds.setCentered(b.x,b.y,s.radius*2);
         b.team.data().buildingTree.intersect(bounds,t->{
             if(t.team!=b.team||!eligible(t,heal)||(!s.square()&&!t.within(b.x,b.y,s.radius+t.hitSize()/2)))return;
+            if(rate>0)repairs.add(t,s.square(),rate);
             Source old=best.get(t);
             if(old==null||s.running&&(!old.running||s.boost>old.boost))best.put(t,s);
         });

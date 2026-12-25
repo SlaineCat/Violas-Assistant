@@ -28,12 +28,49 @@ public final class ChallengePreviewChecks {
         }finally{expected.dispose();}
         System.out.println(s.planet.name+" #"+s.id+" "+map.width+"x"+map.height+" -> "+card.width()+"x"+card.height());
     }
+    private static void restart(Path root,Sector sector)throws Exception{
+        var file=ChallengePreview.path(root,"mock",false,sector.id);
+        var thumb=ChallengePreview.cardPath(file);
+        var source=new ChallengePreview(512,320,new Random(8).ints(512*320).toArray());
+        var expected=source.fit(256);
+        check(source.save(file),"seed simulated v2 cache");
+        try(var maps=new ChallengeMaps(root,"mock")){
+            check(Arrays.equals(maps.preview(sector,256).get(),expected.pixels()),"migrate v2 lazily");
+            check(maps.nativeReads==1&&maps.downscales==1&&maps.rasters==0,"one initial decode and fit");
+        }
+        for(int i=0;i<10;i++)try(var maps=new ChallengeMaps(root,"mock")){
+            check(Arrays.equals(maps.preview(sector,256).get(),expected.pixels()),"warm disk card");
+            check(maps.cardHits==1&&maps.nativeReads==0&&maps.downscales==0&&maps.rasters==0,"cold process uses card only");
+            check(Arrays.equals(maps.preview(sector,1024).get(),source.pixels()),"detail never upscales thumbnail");
+        }
+        System.out.println("10 fresh loaders: 10 card hits, 0 native reads, 0 downscales, 0 generations before detail");
+        byte[] bytes=Files.readAllBytes(thumb);bytes[bytes.length-8]^=1;Files.write(thumb,bytes);
+        try(var maps=new ChallengeMaps(root,"mock")){
+            check(Arrays.equals(maps.preview(sector,256).get(),expected.pixels())&&maps.downscales==1&&maps.rasters==0,"card CRC repair from native");
+            check(ChallengePreview.load(thumb,ChallengePreview.Stamp.read(file))!=null,"card repaired on disk");
+        }
+        var replacement=new ChallengePreview(512,320,new int[512*320]);replacement.save(file);
+        try(var maps=new ChallengeMaps(root,"mock")){
+            check(Arrays.equals(maps.preview(sector,256).get(),replacement.fit(256).pixels())&&maps.cardHits==0,"source replacement invalidates card");
+        }
+        Files.write(file,new byte[3]);
+        try(var maps=new ChallengeMaps(root,"mock")){
+            check(maps.image(sector,256).get()!=null&&maps.rasters==1,"bad source with old card regenerates");
+            check(ChallengePreview.load(file)!=null,"native repair persisted");
+        }
+        Path blocked=Files.createTempFile(root,"not-a-directory",".tmp");
+        try(var maps=new ChallengeMaps(blocked,"mock")){
+            var card=maps.image(sector,256).get();var detail=maps.image(sector,1024).get();
+            check(Arrays.equals(detail.fit(256).pixels(),card.pixels())&&maps.rasters==1,"unwritable cache, native reuse");
+        }
+    }
     public static void main(String[] args)throws Exception{
         ChallengeBrowserChecks.init();content.loadColors();
         check(new ChallengePreview(1,300,new int[300]).fit(128).width()==1,"minimum dimension");
         check(new ChallengePreview(2,1,new int[]{0xff0000ff,0x0000ffff}).fit(1).pixels()[0]==0x7f007fff,"retain both pixels");
         Path root=Files.createTempDirectory(Files.createDirectories(Path.of("build","preview070")),"preview-");
         var sector=SectorPresets.groundZero.sector;
+        restart(root,sector);
         var file=ChallengePreview.path(root,"160.8",false,sector.id);
         check(file.getParent().endsWith("v2-160.8"),"retire old thumbnail cache");
         check(!file.equals(ChallengePreview.path(root,"160.9",false,sector.id)),"version separation");

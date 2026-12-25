@@ -15,7 +15,7 @@ import static viola.Flow.*;
 final class FieldState {
     record Point(float x,float y,int size,float produced,float consumed,String name){}
     final List<Point> points=new ArrayList<>();
-    boolean active,fill=true,contours=true,plans,showPanels,hover=true,dirty=true;
+    boolean active,fill=true,contours=true,plans,hover=true,dirty=true;
     int mode,metric,radius=8,shade=60,opacity=75;
     final Color positive=Color.valueOf("24e3bd"),negative=Color.valueOf("ff623b");
     UnlockableContent resource;
@@ -33,7 +33,7 @@ final class FieldState {
         mode=Math.max(0,Math.min(3,p.getInt("vf-mode",0)));metric=Math.max(0,Math.min(2,p.getInt("vf-metric",0)));
         radius=Math.max(0,Math.min(32,p.getInt("vf-radius",8)));shade=p.getInt("vf-shade",60);opacity=p.getInt("vf-opacity",75);
         fill=p.getBool("vf-fill",true);contours=p.getBool("vf-lines",true);plans=p.getBool("vf-plans",false);
-        showPanels=p.getBool("vf-panels",false);hover=p.getBool("vf-hover",true);
+        hover=p.getBool("vf-hover",true);
         positive.rgba8888(p.getInt("vf-plus",positive.rgba8888()));negative.rgba8888(p.getInt("vf-minus",negative.rgba8888()));
         String saved=p.getString("vf-resource","");
         if(!saved.isEmpty())resource=content.getByName(p.getBool("vf-liquid",false)?ContentType.liquid:ContentType.item,saved);
@@ -42,7 +42,7 @@ final class FieldState {
     void changed(){
         dirty=true;var p=Core.settings;
         p.put("vf-mode",mode);p.put("vf-metric",metric);p.put("vf-radius",radius);p.put("vf-shade",shade);p.put("vf-opacity",opacity);
-        p.put("vf-fill",fill);p.put("vf-lines",contours);p.put("vf-plans",plans);p.put("vf-hover",hover);p.put("vf-panels",showPanels);
+        p.put("vf-fill",fill);p.put("vf-lines",contours);p.put("vf-plans",plans);p.put("vf-hover",hover);
         p.put("vf-plus",positive.rgba8888());p.put("vf-minus",negative.rgba8888());
         p.put("vf-resource",resource==null?"":resource.name);p.put("vf-liquid",resource instanceof mindustry.type.Liquid);
         if(resource!=null)clearNetwork();

@@ -10,9 +10,12 @@ import mindustry.graphics.Lod;
 import mindustry.ui.fragments.PlacementFragment;
 import java.lang.reflect.*;
 import mindustry.content.Fx;
+import mindustry.content.Blocks;
+import mindustry.game.Team;
 import mindustry.entities.EntityGroup;
 import mindustry.gen.*;
 import mindustry.gen.Groups;
+import static mindustry.Vars.*;
 
 /** Exercise the game's own sorting queue without a GL context. */
 final class PlacementFadeChecks {
@@ -25,8 +28,10 @@ final class PlacementFadeChecks {
         @Override public float clipSize(){return 16;}
     }
     public static void main(String[] args)throws ReflectiveOperationException{
-        mindustry.Vars.content=new mindustry.core.ContentLoader();
-        run();
+        headless=true;Core.app=new arc.mock.MockApplication();Core.settings=new MockSettings();
+        Groups.init();state=new mindustry.core.GameState();world=new mindustry.core.World();
+        content=new mindustry.core.ContentLoader();mindustry.graphics.CacheLayer.init();content.createBaseContent();content.init();
+        links();run();
         // PlacementFragment registers global UI listeners, so exercise the real fragment only in isolation.
         Core.settings=new MockSettings();
         Core.atlas=new TextureAtlas(){{white=new AtlasRegion();}};
@@ -35,6 +40,52 @@ final class PlacementFadeChecks {
             var base=Class.forName("arc.graphics.g2d.MySpriteBatchBase");
             overlay((Batch)base.getConstructor(int.class).newInstance(0));
         }catch(ClassNotFoundException vanilla){}
+    }
+    // Real block families and a small, isolated tile map; never start the desktop client.
+    private static void links(){
+        player=Player.create();player.team(Team.sharded);
+        world.resize(20,20);
+        var tile=new mindustry.world.Tile(5,5);world.tiles.set(5,5,tile);
+        for(var block:new mindustry.world.Block[]{Blocks.ductBridge,Blocks.reinforcedBridgeConduit,Blocks.sorter,
+            Blocks.powerNode,Blocks.itemBridge,Blocks.phaseConveyor,Blocks.bridgeConduit,Blocks.phaseConduit,
+            Blocks.massDriver,Blocks.payloadMassDriver,Blocks.largePayloadMassDriver}){
+            var b=tile.build=block.newBuilding();b.tile=tile;b.block=block;b.team=Team.sharded;
+            boolean link=block!=Blocks.ductBridge && block!=Blocks.reinforcedBridgeConduit && block!=Blocks.sorter && block!=Blocks.powerNode;
+            check(LinkFade.active(null,32,64,40,false)==link,"nearby family: "+block);
+            check(!LinkFade.active(null,31.99f,40,40,false)&&!LinkFade.active(null,16,64,40,true),"default 32px threshold");
+            check(LinkFade.active(b,4,140,140,false)==link,"selected family: "+block);
+            check(LinkFade.active(null,4,40,40,true)==link,"direct native click: "+block);
+            check(!LinkFade.active(null,32,60,60,false) && !LinkFade.active(null,31,40,40,false),"circle and zoom");
+            b.team=Team.crux;
+            check(!LinkFade.active(null,32,40,40,false) && !LinkFade.active(b,32,40,40,true),"enemy");
+        }
+        var b=tile.build;b.team=Team.sharded;
+        Core.settings.put(LinkFade.threshold,48);
+        check(!LinkFade.active(null,47,40,40,false)&&LinkFade.active(null,48,40,40,false),"adjustable threshold");
+        check(LinkFade.active(b,4,140,140,false)&&LinkFade.active(null,4,40,40,true),"selected and direct click unaffected");
+        Viola.defaults();check(Core.settings.getInt(LinkFade.threshold)==32,"restore 32 px");
+        Core.settings.put(LinkFade.threshold,16);
+        var edge=new mindustry.world.Tile(7,5);edge.build=b;world.tiles.set(7,5,edge);
+        check(LinkFade.active(null,16,80,40,true),"fading panel yields near launcher footprint");
+        Core.settings.put("va-fade-panels",false);
+        check(!LinkFade.active(null,16,80,40,true) && LinkFade.active(null,16,80,40,false),"visible panels remain draggable near launcher");
+        Core.settings.put("va-fade-panels",true);edge.build=null;
+        Core.settings.put("va-fade-enabled",false);
+        check(!LinkFade.active(b,32,40,40,false) && LinkFade.active(b,4,140,140,true),"disabled still yields configured clicks");
+        check(!LinkFade.active(null,32,56,40,true) && LinkFade.active(null,32,40,40,true),"disabled yields only exact target");
+        Core.settings.put("va-fade-enabled",true);tile.build=null;
+        check(!LinkFade.active(b,32,40,40,true),"removed selection");
+        var fade=new PlacementFade();var unit=new Local();
+        fade.advance(true,true,0,0,1);
+        check(fade.alpha(unit)==0 && fade.clusterAlpha(0,0)==0,"link defaults hide units and panels");
+        fade.advance(false,false,100,100,.08f);
+        check(fade.alpha(unit)==.5f,"link release retains unit settings");
+        Core.settings.put("va-fade-link-units",25);fade.advance(true,true,0,0,1);
+        check(fade.alpha(unit)==.25f,"custom link opacity");
+        Core.settings.put("va-fade-link-units",100);fade.advance(true,true,0,0,1);
+        check(fade.alpha(unit)==1,"keep units visible while linking");
+        Core.settings.put("va-fade-link-units",0);fade.advance(true,false,0,0,1);
+        check(fade.alpha(unit)==1,"ordinary placement independent");
     }
     private static void overlay(Batch batch)throws ReflectiveOperationException{
         Core.batch=batch;Draw.sort(true);

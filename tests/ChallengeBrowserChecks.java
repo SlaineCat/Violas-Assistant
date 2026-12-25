@@ -81,18 +81,68 @@ public final class ChallengeBrowserChecks {
         }finally{Core.bundle=oldBundle;}
         check(ChallengeSort.resources(Set.of("water","oil","copper","lead","coal")).equals(
             List.of(Items.copper,Items.lead,Items.coal,Liquids.water,Liquids.oil)),"item then liquid ID");
-        var jobs=new ArrayList<CompletableFuture<ChallengePreview>>();
-        var previews=new ChallengeBrowser.Previews(sector->{var job=new CompletableFuture<ChallengePreview>();jobs.add(job);return job;});
-        previews.request(s);previews.request(n);previews.request(e);
-        check(jobs.size()==1,"scroll does not enqueue previews");
-        var sample=new ChallengePreview(1,1,new int[]{123});
-        jobs.get(0).complete(sample);
-        previews.poll((sector,image)->check(sector==s&&image==sample,"completion tracks sector, not recycled widget"));
-        previews.request(s);check(jobs.size()==1,"no duplicate preview");
-        previews.request(e);check(jobs.size()==2,"old offscreen request discarded");
-        previews.close();jobs.get(1).complete(sample);
-        previews.poll((sector,pixels)->{throw new AssertionError("texture uploaded after close");});
-        previews.request(n);check(jobs.size()==2,"no requests after close");
+        var previous=Core.gl;
+        var sample=new ChallengePreview(2,2,new int[]{0x01234567,0xfedcba98,0x00ff00ff,0xff00ffff});
+        var reference=new arc.graphics.Pixmap(2,2);
+        for(int i=0;i<4;i++)reference.setRaw(i%2,i/2,sample.pixels()[i]);
+        var gl=new MockGL20(){
+            int handles,uploads,deletes;
+            @Override public int glGenTexture(){return ++handles;}
+            @Override public void glDeleteTexture(int handle){deletes++;}
+            @Override public void glTexImage2D(int target,int level,int format,int w,int h,int border,int fmt,int type,java.nio.Buffer data){
+                uploads++;
+                check(reference.getPixels().equals(data),"exact bytes match Pixmap.setRaw");
+                var rgba=((java.nio.ByteBuffer)data).asIntBuffer();
+                check(w==2&&h==2&&rgba.remaining()==4,"upload dimensions");
+                for(int pixel:sample.pixels())check(rgba.get()==pixel,"bulk RGBA order");
+            }
+        };
+        Core.gl=gl;
+        var cache=new ChallengeBrowser.TextureCache(2);
+        try{
+            var jobs=new ArrayList<CompletableFuture<ChallengePreview>>();
+            java.util.function.Function<mindustry.type.Sector,CompletableFuture<ChallengePreview>> load=sector->{
+                var job=new CompletableFuture<ChallengePreview>();jobs.add(job);return job;
+            };
+            var previews=new ChallengeBrowser.Previews(cache,load);
+            previews.request(n,false);check(jobs.isEmpty(),"no cold loads while moving");
+            previews.request(s,true);previews.request(n,true);previews.request(e,true);
+            check(jobs.size()==1,"scroll does not enqueue previews");
+            jobs.get(0).complete(sample);previews.poll();
+            var first=previews.request(s,true);
+            check(first!=null&&jobs.size()==1&&gl.uploads==1,"correct sector, no duplicate preview");
+            previews.request(e,true);check(jobs.size()==2,"old offscreen request discarded");
+            previews.close();jobs.get(1).complete(sample);previews.poll();previews.request(n,true);
+            check(jobs.size()==2&&gl.uploads==1,"no requests or late upload after close");
+            for(int i=0;i<20;i++){
+                previews=new ChallengeBrowser.Previews(cache,load);
+                check(previews.request(s,i%2==0)==first,"reopen or scroll reuses texture");
+                previews.poll();previews.close();
+            }
+            check(jobs.size()==2&&gl.uploads==1&&gl.deletes==0,"20 reopens: no extra loads/uploads");
+            System.out.println("20 warm reopens: extra jobs="+(jobs.size()-2)+", extra GL uploads="+(gl.uploads-1));
+            previews=new ChallengeBrowser.Previews(cache,load);
+            previews.request(n,true);jobs.get(2).complete(sample);previews.poll();
+            var second=previews.request(n,true);previews.request(s,true);previews.poll();
+            previews.request(e,true);jobs.get(3).complete(sample);previews.poll();
+            check(gl.deletes==1&&second.texture.isDisposed()&&cache.get(s)==first,"LRU eviction releases texture");
+            previews.request(n,true);jobs.get(4).complete(sample);previews.poll();
+            check(cache.get(n)!=null&&gl.uploads==4,"evicted card reloads");
+            previews.close();cache.trim(0);check(gl.deletes==4,"session dispose releases all textures");
+            // Simulate a viewport larger than retention, including one stale completion from another row.
+            previews=new ChallengeBrowser.Previews(cache,sector->CompletableFuture.completedFuture(sample));
+            previews.request(e,true);
+            for(int frame=0;frame<30;frame++){
+                for(int i=0;i<9;i++){
+                    var card=previews.request(Planets.serpulo.sectors.get(i),true);
+                    if(frame>=10)check(card!=null,"oversized viewport lost visible card "+i);
+                }
+                previews.poll();
+            }
+            check(gl.uploads==14&&gl.deletes==5,"one upload per visible card, stale texture evicted");
+            previews.close();check(gl.deletes==12,"shrink viewport retention on close");
+            cache.trim(0);check(gl.deletes==gl.uploads,"release enlarged viewport");
+        }finally{cache.trim(0);reference.dispose();Core.gl=previous;}
         System.out.println("PASS: sector filters, BFS, visible threat tiers/IDs, sticky controls, #27, resource IDs, serial previews and late close");
     }
     private static void controls(ChallengeSort named,ChallengeSort numbers,List<mindustry.type.Sector> digits){

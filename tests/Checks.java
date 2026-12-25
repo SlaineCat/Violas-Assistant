@@ -70,6 +70,7 @@ public class Checks {
         mindustry.gen.Groups.init();content=new ContentLoader();state=new GameState();world=new World();
         mindustry.graphics.CacheLayer.init();content.createBaseContent();content.init();world.tiles=new Tiles(36,36);
         CameraChecks.run();
+        try{PanelMemoryChecks.run();}catch(Exception e){throw new AssertionError(e);}
         Core.settings.put("va-fade-panels",false);Core.settings.put("va-fade-edges",true);
         Viola.defaults();check(Core.settings.getBool("va-fade-panels")&&!Core.settings.getBool("va-fade-edges",true),"reset panel and edge fade");
         SectorChecks.run();QuickChecks.run();QuickEntryChecks.run();

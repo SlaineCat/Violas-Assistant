@@ -18,7 +18,9 @@ final class PanelLayout {
     private static final float[] gaps={0,.28f,.62f,.04f,.64f,.32f,.04f,.68f,.32f};
     final List<Column> columns=new ArrayList<>();
     final Column footer=new Column();
-    private float footerHeight;
+    private float footerHeight,peakHeight,peakWidth;
+    float padX,padY;
+    private boolean tileSize;
     final Rect box=new Rect();
     final Color accent=new Color();
     private Flow.Cluster previous;
@@ -115,13 +117,15 @@ final class PanelLayout {
         boolean resize=previousFont!=font||scale!=font.getScaleX()||this.unit!=unit||actual!=this.actual||joined!=group;
         resize|=risk!=flags;risk=flags;
         invalidate=resize||this.alpha!=alpha;
-        if(!invalidate&&previous==cluster&&this.selected==selected)return;
+        boolean tiles=!cluster.panels.isEmpty()&&(PanelGrid.enabled()||Core.settings.getBool("va-panel-tiles",true));
+        if(!invalidate&&previous==cluster&&this.selected==selected&&tiles==tileSize)return;
+        tileSize=tiles;
         previous=cluster;previousFont=font;scale=font.getScaleX();joined=group;
         this.actual=actual;this.selected=selected;this.unit=unit;this.alpha=alpha;
         StringBuilder key=new StringBuilder();
         for(var p:cluster.panels)key.append(p.block==null?"*":p.block.name).append(';');
         if(!structure.contentEquals(key)){structure=key.toString();resize=true;}
-        if(resize)box.width=0;
+        if(resize)peakWidth=peakHeight=0;
         int count=0;float height=0,width=0;
         Flow.Line primary=null;boolean multi=cluster.panels.size()>1;
         for(Flow.Panel p:cluster.panels){
@@ -182,14 +186,26 @@ final class PanelLayout {
             width=Math.max(width,warning.glyph.width+unit*1.7f);height+=unit*2.15f;
             if(count==0)accent.set(powerColor);
         }
-        box.setSize(Math.max(box.width,width),height+footerHeight);
+        // Measure unrounded content, then pad once around the entire grid (including the footer).
+        peakWidth=Math.max(peakWidth,width);
+        peakHeight=Math.max(peakHeight,height+footerHeight);
+        box.setSize(tiles?PanelGrid.size(peakWidth):peakWidth,tiles?PanelGrid.size(peakHeight):peakHeight);
+        padX=(box.width-width)*.5f;padY=(box.height-height-footerHeight)*.5f;
     }
     static float offset(int alignment,float free){return alignment==2?free:alignment==1?free*.5f:0;}
+    // For a single table, put rounding slack in the gutters, not between the outer
+    // columns and the frame. Aligned frames then share icon/name and right edges.
+    float inset(int column){
+        if(!tileSize||columns.size()!=1||footer.count>1)return padX;
+        if(column<=NAME)return 0;
+        if(column>=WORK||columns.get(0).widths[WORK]==0)return 2*padX;
+        return padX;
+    }
     private void drawRow(Font font,Column c,Row r,float x,float cy){
         if(r.icon!=null){
             float size=unit*1.35f/Math.max(1,Math.max(r.icon.width,r.icon.height));
             Draw.color(r.power?powerColor:Color.white,alpha);
-            Draw.rect(r.icon,x+unit*1.2f,cy,size*r.icon.width,size*r.icon.height);
+            Draw.rect(r.icon,x+(r.title?0:inset(SIGN)-padX)+unit*1.2f,cy,size*r.icon.width,size*r.icon.height);
         }
         Draw.color(Color.white,alpha);
         if(r.title){glyph(font,r.heading.glyph,x+unit*2.18f,cy+r.heading.glyph.height*.5f);return;}
@@ -197,7 +213,7 @@ final class PanelLayout {
             Cell cell=r.cells[i];if(cell==null||cell.text==null)continue;
             int align=switch(i){case NAME->names;case SIGN->1;case UNIT,SUFFIX->units;case EXPECTED,VALUE,PERCENT->numbers;default->0;};
             float room=c.widths[i]-cell.glyph.width;
-            glyph(font,cell.glyph,x+c.offsets[i]+offset(align,room),cy+cell.glyph.height*.5f);
+            glyph(font,cell.glyph,x-padX+inset(i)+c.offsets[i]+offset(align,room),cy+cell.glyph.height*.5f);
         }
     }
     private final Color tintColor=new Color();
@@ -207,6 +223,7 @@ final class PanelLayout {
         var cache=font.getCache();cache.setText(glyph,x,y);
         cache.tint(tintColor.set(Color.white).a(fade));cache.draw();
     }
+    float fontScale(){return scale;}
     void draw(Font font){draw(font,1);}
     void draw(Font font,float amount){
         if(box.width<=0)return;
@@ -217,29 +234,30 @@ final class PanelLayout {
         }
         if(amount<1&&risk!=0){
             float h=unit*2.15f;
-            Draw.color(Overlay.panel,alpha*.86f);Fill.crect(box.x,box.y+box.height-h,box.width,h);
-            Draw.color();font.draw(warning.glyph,box.x+.85f*unit,box.y+box.height-h/2+warning.glyph.height/2);
+            float top=box.y+box.height-padY;
+            Draw.color(Overlay.panel,alpha*.86f);Fill.crect(box.x,top-h,box.width,h);
+            Draw.color();font.draw(warning.glyph,box.x+(box.width-warning.glyph.width)/2,top-h/2+warning.glyph.height/2);
         }
     }
     private void drawContent(Font font){
         Draw.color(Overlay.panel,alpha*.86f);Fill.rect(box);Draw.color(accent,alpha);
         if(selected){Lines.stroke(.45f);Lines.rect(box);}else Fill.crect(box.x,box.y,.42f,box.height);
-        float x=box.x,top=box.y+box.height;
+        float start=box.x+padX,x=start,top=box.y+box.height-padY,bottom=box.y+padY;
         if(risk!=0){
-            if(fade==1){Draw.color();font.draw(warning.glyph,x+.85f*unit,top-1.075f*unit+warning.glyph.height/2);}
+            if(fade==1){Draw.color();font.draw(warning.glyph,box.x+(box.width-warning.glyph.width)/2,top-1.075f*unit+warning.glyph.height/2);}
             top-=unit*2.15f;
         }
         for(Column c:columns){
             Draw.color(accent,alpha*.58f);
-            if(x>box.x)Fill.crect(x,box.y+footerHeight+.3f*unit,.1f*unit,top-box.y-footerHeight-.6f*unit);
+            if(x>start)Fill.crect(x,bottom+footerHeight+.3f*unit,.1f*unit,top-bottom-footerHeight-.6f*unit);
             if(c.divider>0)Fill.crect(x+.55f*unit,top-c.divider,c.width-1.1f*unit,.08f*unit);
             for(int i=0;i<c.count;i++){Row r=c.rows.get(i);drawRow(font,c,r,x,top-r.y);}
             x+=c.width;
         }
         if(footer.count>0){
-            float y=box.y+footerHeight;Draw.color(accent,alpha*.58f);
-            Fill.crect(box.x+.55f*unit,y,box.width-1.1f*unit,.08f*unit);
-            for(int i=0;i<footer.count;i++)drawRow(font,footer,footer.rows.get(i),box.x+i*footer.width,y-1.15f*unit);
+            float y=bottom+footerHeight;Draw.color(accent,alpha*.58f);
+            Fill.crect(start+.55f*unit,y,box.width-2*padX-1.1f*unit,.08f*unit);
+            for(int i=0;i<footer.count;i++)drawRow(font,footer,footer.rows.get(i),start+i*footer.width,y-1.15f*unit);
         }
     }
 }

@@ -35,6 +35,17 @@ public final class SectorRoundChecks {
         state.rules.sector=s;state.rules.planet=s.planet;state.rules.winWave=45;state.wave=5;
         state.set(GameState.State.paused);world.tile(8,8).setBlock(Blocks.coreShard,state.rules.defaultTeam);
         state.rules.defaultTeam.core().items.add(Items.copper,51);
+        var g=new Groups();var panelMemory=new PanelMemory(g);
+        mindustry.io.SaveVersion.addCustomChunk("violas-assistant-panels-v1",panelMemory);
+        arc.Events.on(mindustry.game.EventType.WorldLoadBeginEvent.class,e->panelMemory.discard());
+        arc.Events.on(mindustry.game.EventType.ResetEvent.class,e->panelMemory.discard());
+        arc.Events.on(mindustry.game.EventType.WorldLoadEvent.class,e->panelMemory.reset());
+        world.tile(16,15).setBlock(Blocks.graphitePress,state.rules.defaultTeam);
+        world.tile(26,15).setBlock(Blocks.multiPress,state.rules.defaultTeam);
+        var factorySites=java.util.List.of(new Flow.Site(16,15,0,Blocks.graphitePress,world.build(16,15)),
+            new Flow.Site(26,15,0,Blocks.multiPress,world.build(26,15)));
+        panelMemory.apply(factorySites,player.team().id);g.join(g.group(factorySites,3).get(0),factorySites.get(1));
+        panelMemory.remember(g.group(factorySites,3).get(0),20,36);
         var snapshot=SectorFiles.save(s,"226-test");var detached=SectorFiles.detached(snapshot,s);
         var saves=new Saves();var original=saves.getSectorFile(s);var slot=saves.new SaveSlot(original);s.save=slot;
         var manager=new SectorSnapshots();manager.hook();
@@ -43,12 +54,18 @@ public final class SectorRoundChecks {
             @Override public void execute(Runnable preview){}
         };
         state.wave=29;state.rules.defaultTeam.core().items.set(Items.copper,2);slot.save();
+        check(SaveIO.getMeta(slot.file).wave==29,"verify native primary campaign stream");
         var rollback=SectorFiles.save(s,"回退前");
         check(s.info.wave==29 && s.info.items.get(Items.copper)==2,"stale sector fixture");
         manager.load(slot,snapshot,s);
         check(state.isPaused()&&slot.file==original&&saves.getCurrent()==slot&&slot.meta.wave==5,"official slot and pause");
         check(state.wave==5&&state.rules.defaultTeam.core().items.get(Items.copper)==51&&state.rules.sector==s,"restore campaign inventory and wave");
         check(SaveIO.getMeta(original).wave==29,"no implicit overwrite on load");
+        var restored=java.util.List.of(new Flow.Site(26,15,0,Blocks.multiPress,world.build(26,15)),
+            new Flow.Site(16,15,0,Blocks.graphitePress,world.build(16,15)));
+        panelMemory.apply(restored,state.rules.defaultTeam.id);
+        var joined=g.group(restored,3);var point=panelMemory.position(joined.get(0));
+        check(joined.size()==1&&point!=null&&point.x==20&&point.y==36,"campaign load restores manual panel and position");
         state.wave=8;saves.getCurrent().save();
         check(SaveIO.getMeta(original).wave==8&&SectorFiles.meta(snapshot).wave==5,"subsequent save goes to canonical slot");
         manager.load(slot,rollback,s);
@@ -70,6 +87,7 @@ public final class SectorRoundChecks {
         check(imported.meta.timePlayed==item.played()&&imported.meta.wave==item.wave(),"playtime and wave");
         imported.load();check(!state.isCampaign()&&state.wave==5,"launch copy");
         state.wave=20;imported.save();check(Arrays.equals(originalBytes,Files.readAllBytes(source)),"copy saves cannot alter snapshot");
+        check(SaveIO.getMeta(imported.file).wave==20,"verify native primary ordinary stream");
         var scope=new SnapshotIndex.Scope(null,SnapshotIndex.clean(state.map.name()),imported.file.nameWithoutExtension());
         var normal=SectorFiles.save(scope,"回退前",false);
         state.wave=34;var auto=SectorFiles.save(scope,"回退前",true);

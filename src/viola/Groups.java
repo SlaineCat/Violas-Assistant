@@ -9,13 +9,23 @@ final class Groups {
     final Map<Integer,Integer> pins=new HashMap<>();
     final Set<Integer> hidden=new HashSet<>();
     final Paste paste=new Paste(this);
+    PanelMemory memory;
     private int serial;
     int newId(){return ++serial;}
     void clear(){pins.clear();hidden.clear();paste.clear();serial=0;}
+    // Saved IDs are labels, never counters: paste and later F3/F4 need fresh IDs.
+    void restorePins(Map<Integer,Integer> saved){
+        Map<Integer,Integer> ids=new HashMap<>();
+        saved.forEach((key,id)->pins.put(key,ids.computeIfAbsent(id,k->newId())));
+    }
     void restore(Cluster c){for(Site s:c.sites){pins.remove(s.key());paste.forget(s);}}
     private void pin(Site s,int id){paste.forget(s);pins.put(s.key(),id);}
-    void detach(Site s){pin(s,newId());}
+    void detach(Site s){
+        if(memory!=null)memory.detach(s);
+        pin(s,newId());
+    }
     void join(Cluster c, Site s){
+        if(memory!=null)memory.join(c,s);
         int id=newId();
         for(Site a:c.sites)pin(a,id);
         pin(s,id);
@@ -78,6 +88,7 @@ final class Groups {
                 if(p.completed>0)p.efficiency/=p.completed;
             }
         }
+        if(memory!=null)memory.resolve(result.values());
         return new ArrayList<>(result.values());
     }
     private static void accumulate(Cluster c,Site s){
