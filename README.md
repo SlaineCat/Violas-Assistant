@@ -29,7 +29,15 @@ Viola’s Assistant is a desktop helper for Mindustry 160.8 and MindustryX B518 
 - **Windows:** F12 saves a window screenshot to `D:\Pictures\Screenshots\mindustry` and copies it to the clipboard. Disable this feature before uninstalling to restore the original shortcut.
 - **Build:** Install JDK 17 and PowerShell. Run `./build.ps1 -Game <directory>` with a legally obtained `vanilla.jar` (160.8) and optionally `desktop.jar` (X B518) in that directory. The build runs headless tests before producing the JAR. No game binaries are included.
 
-**License / 许可**: [PolyForm Noncommercial 1.0.0](LICENSE) · [NOTICE](NOTICE). Source available for noncommercial use. 非商业用途可查看、修改和分发本模组原创代码，保留许可及署名；商业使用须另获许可。图标仅随模组分发。
+## 许可 / License
+
+本项目的代码、文档和图标采用 [GNU GPL 第 3 版](LICENSE)（仅第 3 版，`GPL-3.0-only`）。官方版本可通过 GitHub Releases 或游戏内模组浏览器免费下载。允许商用和收费分发，分发时须遵守 GPLv3 的要求，包括保留版权声明、提供许可文本，并在分发 JAR 时按协议提供对应源码。详见 [NOTICE](NOTICE)。
+
+The code, documentation and icon are licensed under the [GNU GPL, version 3 only](LICENSE) (`GPL-3.0-only`). Official downloads are free on GitHub Releases and in the in-game Mod Browser. Commercial use and paid redistribution are permitted under GPLv3. Keep copyright notices, include the license and provide corresponding source as required when distributing a JAR. See [NOTICE](NOTICE).
+
+许可自本次变更起生效。此前发布的版本（含 v0.7.27）保留各自随附的许可。
+
+This change applies from this revision onward. Earlier releases through v0.7.27 retain their original license notices.
 
 Mindustry 桌面客户端辅助模组。适配 Windows 原版 160.8 与 MindustryX B518（160.9），Java 17 字节码，无前置模组。桌面 JAR 未含 Android DEX。
 

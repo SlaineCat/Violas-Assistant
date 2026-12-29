@@ -1,6 +1,19 @@
-Required Notice: Copyright (c) 2026 Eleveslaine (失序), Viola's Assistant.
+Viola's Assistant
+Copyright (c) 2026 Eleveslaine (失序)
+SPDX-License-Identifier: GPL-3.0-only
 
-Original mod software: PolyForm Noncommercial License 1.0.0 (see LICENSE).
-https://polyformproject.org/licenses/noncommercial/1.0.0
-The icon is included for identification and noncommercial distribution with this mod only. No separate artwork rights are granted.
-Mindustry and MindustryX are separate projects. Their code, assets and names remain subject to their own licenses and rights. This distribution does not include their game binaries.
+Viola's Assistant is free software. You may redistribute it and/or
+modify it under the terms of version 3 only of the GNU General Public
+License as published by the Free Software Foundation.
+
+This license covers the project's code, documentation and icon.png
+to the extent of the rights held by the project authors.
+
+Viola's Assistant is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY, including the implied warranties of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See LICENSE for
+the full terms or visit https://www.gnu.org/licenses/gpl-3.0.html.
+
+Mindustry and MindustryX are separate projects. Their code, assets
+and names remain subject to their respective licenses and rights.
+This distribution does not include their game binaries.
