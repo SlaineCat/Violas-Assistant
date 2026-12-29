@@ -138,5 +138,6 @@ public final class SectorRoundChecks {
         var reload=new mindustry.net.WorldReloader();reload.begin();manager.load(slot,source,null);
         state.set(GameState.State.playing);reload.end();check(sent[0]==2,"resend to each remote");
         System.out.println("PASS: native WorldReloader, two simulated remote players");
+        MultiplayerChecks.host(manager,slot);
     }
 }

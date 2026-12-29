@@ -55,10 +55,12 @@ public class Checks {
         Core.settings.put(MixerFix.key,false);fix.load();
         check(goals.get(index)==original,"saved opt-out");
         Core.settings.put(PhysicsFix.key,false);
+        Core.settings.put(ErekirHealth.key,false);
         Core.settings.put("va-sector-labels",true);
         Core.settings.put("va-camera-fix",false);
         Viola.defaults();fix.load();
         check(Core.settings.getBool("va-camera-fix"),"reset camera fix");
+        check(Core.settings.getBool(ErekirHealth.key),"reset Erekir HP fix");
         check(Core.settings.getBool(PhysicsFix.key) && !Core.settings.getBool("va-sector-labels",true),"reset physics and sector labels");
         check(goals.get(index) instanceof mindustry.game.Objectives.OnSector,"reset enables landing");
         goals.set(index,landing);fix.apply(false);

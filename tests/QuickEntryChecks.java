@@ -19,11 +19,10 @@ final class QuickEntryChecks{
         run();
     }
     static void run(){
-        check(QuickEntry.allowed(true,false,false,false),"single player");
-        check(QuickEntry.allowed(true,false,true,true),"server");
-        check(!QuickEntry.allowed(true,false,true,false),"client");
-        check(!QuickEntry.allowed(true,true,false,false)&&!QuickEntry.allowed(true,true,true,true),"editor");
-        check(!QuickEntry.allowed(false,false,false,false),"menu");
+        check(QuickEntry.allowed(true,false,true),"single player or host");
+        check(!QuickEntry.allowed(true,false,false),"client");
+        check(!QuickEntry.allowed(true,true,true),"editor");
+        check(!QuickEntry.allowed(false,false,true),"menu");
 
         var graphics=Core.graphics;
         try{

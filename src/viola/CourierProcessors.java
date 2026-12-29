@@ -4,13 +4,19 @@ import arc.*;
 import arc.scene.ui.layout.Table;
 import arc.struct.Seq;
 import arc.util.*;
-import java.util.ArrayList;
-import java.util.List;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.zip.InflaterInputStream;
 import mindustry.content.Blocks;
 import mindustry.entities.Units;
-import mindustry.game.EventType.Trigger;
+import mindustry.game.EventType.*;
 import mindustry.game.Team;
 import mindustry.gen.Building;
+import mindustry.gen.TileConfigCallPacket;
+import mindustry.input.InputHandler;
+import mindustry.logic.LAssembler;
+import mindustry.net.Administration.*;
 import mindustry.ui.Styles;
 import mindustry.ui.dialogs.BaseDialog;
 import mindustry.ui.fragments.BlockConfigFragment;
@@ -20,7 +26,7 @@ import mindustry.world.blocks.logic.LogicBlock.*;
 import static mindustry.Vars.*;
 import static viola.Lang.t;
 
-/** Local only. Neither membership nor the backup depends on coordinates or a global settings registry. */
+/** The host or solo player manages delivery. Membership and backups travel in native processor code. */
 final class CourierProcessors {
     private CourierProcessors(){}
     private static boolean installed,unavailable;
@@ -28,11 +34,55 @@ final class CourierProcessors {
     private static BlockConfigFragment fragment;
 
     private static Courier owner;
+    private static final Set<LogicBuild> restored=Collections.newSetFromMap(new WeakHashMap<>());
     static void install(Courier courier){
         owner=courier;
-        if(installed||headless)return;
+        if(installed)return;
         installed=true;
-        Events.run(Trigger.update,CourierProcessors::configure);
+        if(netServer!=null)netServer.admins.addActionFilter(CourierProcessors::allow);
+        Events.on(WorldLoadBeginEvent.class,e->restored.clear());
+        Events.on(ResetEvent.class,e->restored.clear());
+        Events.on(ConfigEvent.class,CourierProcessors::reconcile);
+        if(!headless)Events.run(Trigger.update,CourierProcessors::configure);
+    }
+
+    // After a restore, vanilla forwards edits to everyone except the optimistic sender.
+    // A crossing restore may have erased that edit locally. Echo the accepted state.
+    private static void reconcile(ConfigEvent event){
+        if(!(event.tile instanceof LogicBuild p)||!restored.contains(p))return;
+        var peer=event.player;
+        if(!(event.value instanceof Integer||event.value instanceof byte[])||peer==null||peer==player||peer.con==null
+            ||!net.active()||!Multiplayer.authority()||peer.team()!=p.team)return;
+        byte[] config=p.config();
+        if(config.length>16000)return;
+        var packet=new TileConfigCallPacket();
+        packet.player=peer;packet.build=p;packet.value=config;
+        peer.con.send(packet,true);
+    }
+
+    // Use the native refusal path. It sends the authoritative config back to a peer
+    // whose optimistic link edit crossed the host's decision to enroll a processor.
+    private static boolean allow(PlayerAction a){
+        // Keep enrollment host-only even while dispatch is off. Otherwise a guest
+        // could queue up new customers for the next time the host enables it.
+        if(a.type!=ActionType.configure&&a.type!=ActionType.placeBlock||a.player==player
+            ||!Multiplayer.authority()||!net.active()||player==null||a.player==null
+            ||a.player.team()!=player.team()||player.team()==Team.derelict||state.isEditor())return true;
+        if(a.type==ActionType.placeBlock){
+            if(!normal(a.block))return true;
+        }else{
+            if(a.tile==null||!(a.tile.build instanceof LogicBuild p)||!normal(p.block)||p.team!=player.team())return true;
+            if((a.config instanceof Integer||a.config instanceof byte[])&&CourierLogic.marked(p.code))return false;
+        }
+        return !(a.config instanceof byte[] bytes&&hasMarker(bytes));
+    }
+    // Read only the reserved prefix. Native code accepts older link formats and arbitrary link names.
+    private static final byte[] prefix=CourierLogic.header.getBytes(StandardCharsets.UTF_8);
+    private static boolean hasMarker(byte[] config){
+        try(var in=new DataInputStream(new InflaterInputStream(new ByteArrayInputStream(config)))){
+            in.readUnsignedByte();
+            return in.readInt()>=prefix.length&&Arrays.equals(prefix,in.readNBytes(prefix.length));
+        }catch(IOException malformed){return false;}
     }
 
     private static boolean normal(Block block){
@@ -41,7 +91,7 @@ final class CourierProcessors {
     private static boolean live(Building b,Team team){
         return b!=null&&b.tile!=null&&b.team==team&&!b.block.privileged&&b.isValid()&&world.build(b.pos())==b&&b.allowUpdate();
     }
-    private static boolean configurable(LogicBuild p,Team team){
+    static boolean configurable(LogicBuild p,Team team){
         return player!=null&&team==player.team()&&live(p,team)&&normal(p.block)&&p.block.configurable
             &&p.loadBlock==null&&p.shouldShowConfigure(player)&&Units.canInteract(player,p)&&!state.rules.isBanned(p.block);
     }
@@ -64,7 +114,7 @@ final class CourierProcessors {
         each(team,p->collect(p,out));
     }
     static void collect(LogicBuild p,Seq<Building> out){
-        if(!CourierLogic.marked(p.code))return;
+        if(!Courier.local()||p.team!=player.team()||!CourierLogic.marked(p.code))return;
         for(var link:p.links){
             var b=linked(p,link);
             if(b!=null&&!out.contains(b,true))out.add(b);
@@ -72,18 +122,44 @@ final class CourierProcessors {
     }
 
     private record Link(String name,int x,int y,boolean valid,Building target){}
-    record Plan(LogicBuild processor,Team team,int pos,List<Link> links,String before,String after,String goods){
-        // updateCode recompiles in place. Unlike readCompressed it never clears/recreates the links.
+    record Plan(LogicBuild processor,Team team,int pos,List<Link> links,String before,String after,String goods,boolean hosted){
         boolean apply(){
-            if(!Courier.local()||!equals(preview(processor,goods!=null)))return false;
+            if(!equals(preview(processor,goods!=null)))return false;
             var claims=goods==null?List.<CourierDepot.Claim>of():CourierDepot.claims(processor);
-            processor.updateCode(after);
-            if(after.equals(processor.code)){
-                if(owner!=null)owner.retire(processor,claims);
-                return true;
+            if(hosted){
+                if(!configureHost())return false;
+            }else{
+                // Solo edits keep the existing LogicLink instances.
+                processor.updateCode(after);
+                if(!after.equals(processor.code)){
+                    processor.updateCode(before);
+                    return false;
+                }
             }
-            processor.updateCode(before);
-            return false;
+            if(owner!=null)owner.retire(processor,claims);
+            return true;
+        }
+        private boolean configureHost(){
+            if(netServer==null||netServer.admins==null)return false;
+            // A schematic can carry a checksummed but unparseable backup. Native updateCode
+            // clears the program on assembly failure, losing the backup on the host.
+            if(before.startsWith(CourierLogic.header)){
+                try{LAssembler.assemble(after,false);}
+                catch(RuntimeException invalid){return false;}
+            }
+            var config=LogicBlock.compress(after,processor.relativeConnections());
+            // Call.tileConfig sends even when a local player's action filter silently refuses.
+            // Run its native handler once, then forward only the accepted configuration.
+            InputHandler.tileConfig(player,processor,config);
+            if(!after.equals(processor.code)||!Arrays.equals(config,processor.config()))return false;
+            if(before.startsWith(CourierLogic.header))restored.add(processor);
+            else restored.remove(processor);
+            var packet=new TileConfigCallPacket();
+            packet.player=player;
+            packet.build=processor;
+            packet.value=config;
+            net.send(packet,true);
+            return true;
         }
         String label(){
             var text=new StringBuilder(location(processor)).append(" → ");
@@ -94,19 +170,28 @@ final class CourierProcessors {
     private static String location(Building b){return b.block.localizedName+" ("+b.tileX()+", "+b.tileY()+")";}
 
     static Plan preview(LogicBuild p,boolean batch){
+        if(!Courier.local()||LaunchProcessor.reserved(p.code))return null;
         if(!(batch?usable(p,p.team):configurable(p,p.team))||p.links.size>6000)return null;
         String goods=batch?CourierLogic.delivery(p):null;
         if(batch&&goods==null)return null;
         String after=p.code.startsWith(CourierLogic.header)?CourierLogic.restore(p.code):CourierLogic.mark(p.code);
         if(after==null)return null;
         var links=new ArrayList<Link>();
+        boolean hosted=net.active();
+        var seen=new HashSet<Integer>();
         for(var link:p.links){
             if(link.name==null||link.name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>64)return null;
-            links.add(new Link(link.name,link.x,link.y,link.valid,world.build(link.x,link.y)));
+            var target=world.build(link.x,link.y);
+            // Native readCompressed drops duplicate buildings and renames mismatched links.
+            // Its short coordinates and writeUTF / UTF-8 name round trip must also be lossless.
+            if(hosted&&(link.x!=(short)link.x||link.y!=(short)link.y
+                ||link.name.chars().anyMatch(c->c==0||Character.isSurrogate((char)c))
+                ||target!=null&&(!seen.add(target.id)||!link.name.startsWith(LogicBlock.getLinkName(target.block)))))return null;
+            links.add(new Link(link.name,link.x,link.y,link.valid,target));
         }
         var relative=p.relativeConnections();
         if(LogicBlock.compress(after,relative).length>16000||LogicBlock.compress(p.code,relative).length>16000)return null;
-        return new Plan(p,p.team,p.pos(),links,p.code,after,goods);
+        return new Plan(p,p.team,p.pos(),links,p.code,after,goods,hosted);
     }
 
     private static String off(){
@@ -116,7 +201,8 @@ final class CourierProcessors {
         return Brief.text(t("原代码会被停用并备份，连接保留。蓝图也带备份。取消勾选可恢复；改写标记会丢失备份。",
             "Replaces code with an inactive backup, including in schematics. Links stay. Uncheck to restore. Editing the marker can erase the backup."),
             t("原逻辑会停用，代码备份随处理器和蓝图保存。关闭总开关也不会运行原代码。取消勾选并确认可恢复原代码，沿用当前连接；改写标记会丢失备份。",
-            "Replaces the program with an inactive backup that travels with schematics. Turning delivery off leaves it inactive. Uncheck and confirm to restore the original code with current links. Editing the marker can erase the backup."))+off();
+            "Replaces the program with an inactive backup that travels with schematics. Turning delivery off leaves it inactive. Uncheck and confirm to restore the original code with current links. Editing the marker can erase the backup."))
+            +(net.active()?t("\n备份随处理器同步给其他玩家。","\nThe processor backup is shared with other players."):"")+off();
     }
 
     // Both supported clients build the pencil in this package-private table; no public extension event.
@@ -135,7 +221,7 @@ final class CourierProcessors {
             box.setProgrammaticChangeEvents(false);
             box.update(()->{
                 box.setChecked(CourierLogic.marked(p.code));
-                box.setDisabled(!Courier.local()||!configurable(p,p.team));
+                box.setDisabled(!Courier.local()||!configurable(p,p.team)||LaunchProcessor.reserved(p.code));
             });
             if(!Core.settings.getBool("va-courier",false))row.row().add(off().trim()).padBottom(5);
         }).name("viola-courier");
@@ -147,7 +233,7 @@ final class CourierProcessors {
         if(plan==null){
             ui.showInfo(t("配置不可用、过长或备份损坏，未更改。","Unavailable, oversized or damaged configuration. Nothing changed."));return;
         }
-        Runnable apply=()->{if(!Courier.local()||!plan.apply())ui.showInfo(t("处理器或连接已变化，未更改。","Processor or links changed. Nothing applied."));};
+        Runnable apply=()->{if(!plan.apply())ui.showInfo(t("未能更改处理器，请检查权限、连接和代码。","Could not update the processor. Check permissions, links and code."));};
         if(enable){
             if(plan.before.isEmpty())apply.run();
             else ui.showConfirm(t("停用并备份原代码？","Replace and back up the program?"),notice(),apply);
@@ -162,7 +248,7 @@ final class CourierProcessors {
     }
 
     static void migrate(){
-        if(!Courier.local()||player==null){ui.showInfo(t("请先进入单人地图。","Open a single-player map first."));return;}
+        if(!Courier.local()){ui.showInfo(t("请在允许逻辑控制单位的地图中单人游玩或担任房主。","Play solo or host a map with logic unit control enabled."));return;}
         var plans=new ArrayList<Plan>();
         each(player.team(),p->{var plan=preview(p,true);if(plan!=null)plans.add(plan);});
         String scope=Brief.text(t("仅限从己方核心取指定物品、送到对应连接建筑的纯运输逻辑。","Only dedicated delivery routes from friendly cores to matching linked buildings."),

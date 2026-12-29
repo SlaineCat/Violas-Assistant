@@ -27,7 +27,37 @@ final class CourierLines {
     private List<Unit> roster=List.of();
     private List<Building> clients=List.of();
     private Building origin;
-    void clear(){routes.clear();assigned.clear();roster=List.of();clients=List.of();origin=null;}
+    private int smallSlots;
+    private final Map<Unit,Integer> savedSlots=new IdentityHashMap<>();
+    int slot(Unit u){return owns(u)?roster.indexOf(u):-1;}
+    int nextSite(Unit u){var line=routes.get(u);return line==null?-1:line.runs.get(line.next).get(0).pos();}
+    void prefer(Unit u,int slot){if(slot>=0)savedSlots.put(u,slot);}
+    void finishLoad(){savedSlots.clear();}
+    void cursor(Unit u,int target){
+        Line line=routes.get(u);if(line==null)return;
+        for(int i=0;i<line.runs.size();i++)if(line.runs.get(i).get(0).pos()==target){line.next=i;return;}
+    }
+    private void restoreSlots(List<Unit> units,int offset){
+        if(savedSlots.isEmpty())return;
+        var free=new LinkedHashSet<>(units);
+        var placed=new HashSet<Integer>();
+        for(Unit u:new ArrayList<>(units)){
+            int slot=savedSlots.getOrDefault(u,-1)-offset;
+            if(slot>=0&&slot<units.size()&&placed.add(slot)){units.set(slot,u);free.remove(u);}
+        }
+        var it=free.iterator();for(int i=0;i<units.size();i++)if(!placed.contains(i))units.set(i,it.next());
+    }
+    // Preserve slot indices (including the material side) when an aircraft appears or leaves.
+    static void keepSlots(List<Unit> available,List<Unit> previous){
+        var vacant=new ArrayList<Integer>();var free=new LinkedHashSet<>(available);
+        for(int i=0;i<previous.size()&&i<available.size();i++){
+            var u=previous.get(i);
+            if(free.remove(u))available.set(i,u);else vacant.add(i);
+        }
+        var it=free.iterator();for(int slot:vacant)available.set(slot,it.next());
+        for(int i=previous.size();i<available.size();i++)available.set(i,it.next());
+    }
+    void clear(){routes.clear();assigned.clear();roster=List.of();clients=List.of();origin=null;smallSlots=0;}
     boolean covers(Key key){return assigned.contains(key);}
     boolean owns(Unit unit){return routes.containsKey(unit);}
     void plan(Team team,Collection<Building> customers,Map<Unit,Trip> jobs,CourierResume recovery,boolean building){
@@ -38,23 +68,39 @@ final class CourierLines {
             domes.add(b);work+=4*flight(core,b,UnitTypes.flare.speed)/(10*cycle);
         }
         var small=new ArrayList<Unit>();var large=new ArrayList<Unit>();
-        var counts=new HashMap<UnitType,Integer>();
+        var eligible=new ArrayList<Unit>();
         for(Unit u:team.data().units){
             if(u==player.unit()||recovery.held(u)||!CourierFleet.idle(u,team)||u.stack.amount!=0&&!jobs.containsKey(u))continue;
+            if(u.itemCapacity()>=10&&CourierFleet.limit(u.type,team.data().countType(u.type),building)>0)eligible.add(u);
+        }
+        // Apply the per-type cap *after* preferring incumbents, not in entity iteration order.
+        eligible.sort(Comparator.comparingInt((Unit u)->routes.containsKey(u)||savedSlots.containsKey(u)?0:1).thenComparingInt(u->u.id));
+        var counts=new HashMap<UnitType,Integer>();
+        for(var u:eligible){
             int max=CourierFleet.limit(u.type,team.data().countType(u.type),building);
             if(max<=counts.getOrDefault(u.type,0))continue;
-            if(u.itemCapacity()>=30)large.add(u);else if(u.itemCapacity()>=10)small.add(u);else continue;
+            if(u.itemCapacity()>=30)large.add(u);else small.add(u);
             counts.merge(u.type,1,Integer::sum);
         }
         if(domes.size()<8||work<small.size()*.78f||small.size()<4){clear();return;}
         domes.sort(Comparator.comparingDouble((Building b)->-core.dst2(b)).thenComparingInt(Building::pos));
-        var order=Comparator.comparingInt((Unit u)->u.id);small.sort(order);large.sort(order);
-        int pairs=Math.min(large.size()/2,Math.max(0,(domes.size()-4)/3));
+        restoreSlots(small,0);restoreSlots(large,small.size());
+        boolean sameNetwork=origin==core&&clients.equals(domes);
+        if(sameNetwork){
+            keepSlots(small,roster.subList(0,smallSlots));keepSlots(large,roster.subList(smallSlots,roster.size()));
+            int usedLarge=roster.size()-smallSlots;
+            if(small.size()>=smallSlots&&large.size()>=usedLarge&&small.subList(0,smallSlots).equals(roster.subList(0,smallSlots))
+                &&large.subList(0,usedLarge).equals(roster.subList(smallSlots,roster.size())))return;
+        }
+        // Leave spare carriers for a late circuit. More eligible support units should not
+        // constantly reshuffle working lines or lock the entire fleet to regular service.
+        int preferred=Math.max(0,(int)Math.ceil((domes.size()-small.size()*.75f)/3));
+        int pairs=Math.min(large.size()/2,Math.min(Math.max(1,preferred),Math.max(0,(domes.size()-4)/3)));
         if(domes.size()-pairs*3>small.size()){clear();return;}
         var units=new ArrayList<>(small);units.addAll(large.subList(0,pairs*2));
         if(origin==core&&roster.equals(units)&&clients.equals(domes))return;
         var previous=new IdentityHashMap<>(routes);
-        clear();origin=core;roster=units;clients=List.copyOf(domes);
+        clear();origin=core;roster=units;smallSlots=small.size();clients=List.copyOf(domes);
         var batches=new ArrayList<List<Building>>();
         for(int i=0;i<pairs;i++){
             var batch=new ArrayList<Building>();batch.add(domes.remove(0));
@@ -66,6 +112,7 @@ final class CourierLines {
             batches.add(batch);
         }
         int count=Math.min(small.size()/2,domes.size());
+        if(count>=6&&domes.size()<=2*(count-1)&&large.size()-pairs*2<2)count--;
         for(int side=0;side<2;side++){
             Item item=side==0?Items.silicon:Items.phaseFabric;
             for(int i=0;i<pairs;i++){

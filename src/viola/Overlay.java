@@ -7,7 +7,6 @@ import arc.math.Mathf;
 import arc.math.geom.Rect;
 import static viola.PanelLayout.rate;
 import mindustry.ctype.UnlockableContent;
-import mindustry.graphics.Layer;
 import mindustry.graphics.Pal;
 import mindustry.type.Item;
 import mindustry.type.Liquid;
@@ -18,6 +17,8 @@ import java.util.*;
 public class Overlay {
     static final Color cyan=Color.valueOf("58e8ff"), panel=Color.valueOf("111722");
     private final Map<Integer,Entry> cache=new HashMap<>();
+    private final Map<WarningGroups.Group,Entry> warningCache=new IdentityHashMap<>();
+    private final WarningGroups warnings=new WarningGroups();
     private final List<Entry> visible=new ArrayList<>();
     private final LabelSpace space=new LabelSpace();
     final List<Entry> entries=new ArrayList<>();
@@ -49,7 +50,7 @@ public class Overlay {
         OverlayShape shape;
         Flow.Cluster cluster;
         int seen;
-        boolean selected,manual,production;
+        boolean selected,manual,production,labelOnly;
         Entry contact;
         boolean fixed(){return manual||contact!=null;}
         boolean large(){
@@ -73,7 +74,7 @@ public class Overlay {
         return base;
     }
 
-    void reset(){focus=null;cache.clear();entries.clear();order.clear();visible.clear();space.clear();drag=front=null;grid.reset();}
+    void reset(){focus=null;cache.clear();warningCache.clear();warnings.clear();entries.clear();order.clear();visible.clear();space.clear();drag=front=null;grid.reset();}
 
     Entry hit(float x,float y){
         for(Entry e:visible)if(e.production&&e.box.contains(x,y)){
@@ -110,11 +111,14 @@ public class Overlay {
 
     void layout(List<Flow.Cluster> clusters,Flow.Cluster selected,Map<Integer,Threats.Alert> alerts,boolean round,Font font){
         frame++;entries.clear();focus=null;arrange=space.grid!=PanelGrid.enabled();
-        if(arrange){space.grid=!space.grid;cache.clear();drag=front=null;grid.reset();}
+        if(arrange){space.grid=!space.grid;cache.clear();warningCache.clear();drag=front=null;grid.reset();}
+        warnings.collect(alerts.values());
         if(selected!=null&&clusters.contains(selected))prepare(selected,true,round,font,alerts);
         for(var c:clusters)if(c!=selected)prepare(c,false,round,font,alerts);
-        for(var alert:alerts.values())if(!alert.grouped)prepare(alert.single,false,round,font,alerts);
+        for(var a:alerts.values())if(!a.covered)a.group.outline.sites.add(a.site);
+        for(var g:warnings.groups)prepareWarning(g,round,font);
         arrange|=cache.values().removeIf(e->e.seen!=frame);
+        arrange|=warningCache.values().removeIf(e->e.seen!=frame);
         if(drag!=null&&drag.seen!=frame)drag=null;
         if(front!=null&&front.seen!=frame)front=null;
         if(arrange)arrange();
@@ -133,8 +137,11 @@ public class Overlay {
             if(e.fixed())space.reserve(e.box);
         }
         for(Entry e:order)if(!e.fixed()&&e.large())space.center(e.shape.bounds,e.box);
-        for(Entry e:order)for(Rect r:e.shape.footprints)space.reserve(r);
-        for(Entry e:order)if(!e.fixed()&&!e.large())space.place(e.shape.bounds,e.box,false);
+        // Place production exactly as without the independent alerts, including during a drag.
+        for(Entry e:order)if(e.production)for(Rect r:e.shape.footprints)space.reserve(r);
+        for(Entry e:order)if(e.production&&!e.fixed()&&!e.large())space.place(e.shape.bounds,e.box,false);
+        for(Entry e:order)if(!e.production&&!e.labelOnly)for(Rect r:e.shape.footprints)space.reserve(r);
+        for(Entry e:order)if(!e.production&&e.box.width>0)space.place(e.shape.bounds,e.box,false);
     }
 
     public void draw(List<Flow.Cluster> clusters,Flow.Cluster selected){
@@ -159,14 +166,14 @@ public class Overlay {
             font.getData().markupEnabled=true;
             font.getData().setScale(unit*sy/font.getCapHeight());
             Draw.mixcol();
-            Draw.z(Layer.overlayUI+.18f);
+            Draw.z(InfoLayer.base()+.18f);
             layout(clusters,selected,alerts,round,font);
             grid.draw(drag!=null&&moved?drag.box:null);
             for(Entry e:entries)if(view.overlaps(e.shape.bounds)||view.overlaps(e.box))visible.add(e);
             fadeEdges=fade!=null&&Core.settings.getBool("va-fade-edges",false);
             boolean panels=fade!=null&&Core.settings.getBool("va-fade-panels",true);
-            for(int i=visible.size()-1;i>=0;i--) outline(visible.get(i));
-            for(int i=visible.size()-1;i>=0;i--) leader(visible.get(i));
+            for(int i=visible.size()-1;i>=0;i--)if(!visible.get(i).labelOnly)outline(visible.get(i));
+            for(int i=visible.size()-1;i>=0;i--)leader(visible.get(i));
             for(int i=visible.size()-1;i>=0;i--){
                 Entry e=visible.get(i);e.layout.draw(font,panels?fade.clusterAlpha(e.box):1f);
             }
@@ -201,16 +208,46 @@ public class Overlay {
         e.selected=selected;
         float w=e.box.width,h=e.box.height;
         int risk=0;
-        if(!alerts.isEmpty())for(var s:cluster.sites){
+        if(production&&!alerts.isEmpty())for(var s:cluster.sites){
             var a=alerts.get(s.key());if(a==null)continue;
-            risk|=a.flags;a.grouped=true;
+            a.covered=s.block.size>=a.site.block.size;
+            // Fixed panels must neither grow into their neighbors nor pull a warning away.
+            if(risk==0&&!e.fixed()&&!a.group.hosted&&a.group.near(e.shape.bounds)){
+                risk=a.group.flags;a.group.hosted=true;
+            }
         }
         e.layout.update(cluster,selected,font,unit,opacity,actual,risk);
         if(selected&&production)focus=e.layout;
         if(w!=e.box.width||h!=e.box.height){
+            // Dragging by a warning row detaches it. Keep the pointer inside the smaller table.
+            if(e==drag&&moved&&(grabX>e.box.width||grabY>e.box.height)){
+                float x=e.box.x+grabX,y=e.box.y+grabY;
+                if(grabX>e.box.width)grabX=e.box.width*grabX/w;
+                if(grabY>e.box.height)grabY=e.box.height*grabY/h;
+                e.box.setPosition(space.grid?PanelGrid.edge(x-grabX):x-grabX,
+                    space.grid?PanelGrid.edge(y-grabY):y-grabY);
+            }
             if(!e.fixed())e.box.x+=(w-e.box.width)*.5f;
             arrange=true;
         }
+        entries.add(e);
+    }
+
+    private void prepareWarning(WarningGroups.Group g,boolean round,Font font){
+        var cluster=g.outline;
+        boolean covered=cluster.sites.isEmpty();
+        if(covered&&g.hosted)return;
+        if(covered)cluster.sites.add(g.seed); // Anchor only. Production already draws the footprint.
+        Entry e=warningCache.computeIfAbsent(g,k->new Entry());
+        if(e.shape==null||!e.shape.matches(cluster.sites,round)){
+            if(e.shape==null||!e.shape.moveWarning(cluster.sites,round))
+                e.shape=new OverlayShape(cluster.sites,round,false);
+            arrange=true;
+        }
+        e.seen=frame;e.cluster=cluster;e.labelOnly=covered;
+        float w=e.box.width,h=e.box.height;
+        e.layout.update(cluster,false,font,unit,opacity,actual,g.hosted?0:g.flags);
+        arrange|=w!=e.box.width||h!=e.box.height;
         entries.add(e);
     }
 

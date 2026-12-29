@@ -20,6 +20,8 @@ final class QuickChecks {
         check(label("20261223-224157-280_区块226-波次6.msav",226,6).isEmpty(),"remove repeated sector and wave");
         check(label("20261223-224157-280_防线测试.msav",226,6).equals("防线测试"),"preserve name");
         check(sectorName(Planets.serpulo.sectors.get(226)).equals("Serpulo · #226"),"unnamed sector");
-        check(SectorSnapshots.authority(false,false)&&SectorSnapshots.authority(true,true)&&!SectorSnapshots.authority(true,false),"single player or host");
+        check(Multiplayer.authority(false,false,false)&&Multiplayer.authority(true,true,false)
+            &&!Multiplayer.authority(true,false,true)&&!Multiplayer.authority(true,true,true)
+            &&!Multiplayer.authority(true,false,false),"only single player or an unambiguous host");
     }
 }

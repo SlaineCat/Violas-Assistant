@@ -27,7 +27,10 @@ final class CourierResume {
         if((u.isShooting||u.hasTarget||u.command().isAttacking())&&u.command().attackTarget==null)return null;
         if(u.stack.amount!=0&&(u.stack.item!=t.item||u.stack.amount>(t.picked?t.load:t.carried)||u.closestCore()==null))return null;
         var ai=u.command();
-        return new Choice(t,ai,u.lastCommanded,ai.commandQueue.size,ai.hasCommand()||ai.attackTarget!=null||!ai.commandQueue.isEmpty());
+        boolean orders=ai.hasCommand()||ai.attackTarget!=null||!ai.commandQueue.isEmpty();
+        // Even a confirmed host action must not cancel a teammate's orders.
+        if(net.active()&&orders)return null;
+        return new Choice(t,ai,u.lastCommanded,ai.commandQueue.size,orders);
     }
     List<Choice> choices(Seq<Unit> selected,Team team){
         var list=new ArrayList<Choice>();

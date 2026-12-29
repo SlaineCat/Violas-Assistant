@@ -12,25 +12,31 @@ import mindustry.ui.Styles;
 import mindustry.ui.dialogs.BaseDialog;
 import static mindustry.Vars.*;
 
-/** Keep the campaign as a live default only until this challenge makes its own choice. */
+/** Setup shares this planet's campaign settings. A running challenge owns its rules. */
 final class ChallengeDifficulty {
     private static final String level=ChallengePlan.key+"difficulty", rts=ChallengePlan.key+"rts";
     private final Planet planet;
-    private CampaignRules local;
     private boolean resetAI;
 
     ChallengeDifficulty(Planet planet){this.planet=planet;}
-    private CampaignRules selected(){return local==null?planet.campaignRules:local;}
-    String label(){return selected().difficulty.localized()+(local==null?Brief.text(Lang.t(" · 随战役"," \u00b7 Campaign"),Lang.t(" · 跟随战役设置"," \u00b7 Campaign settings")):Lang.t(" · 本局"," \u00b7 Local"));}
+    String label(){return planet.campaignRules.difficulty.localized()+Lang.t(" · 与本星战役共用"," \u00b7 Campaign sync");}
 
-    private static CampaignRules copy(CampaignRules source){
-        var c=new CampaignRules();c.difficulty=source.difficulty;
-        c.fog=source.fog;c.hideSpawns=source.hideSpawns;c.randomWaveAI=source.randomWaveAI;
-        c.pauseDisabled=source.pauseDisabled;c.rtsAI=source.rtsAI;
-        return c;
+    private void copyShared(CampaignRules source,CampaignRules target){
+        target.difficulty=source.difficulty;
+        target.fog=source.fog;target.hideSpawns=source.hideSpawns;
+        target.randomWaveAI=source.randomWaveAI;target.pauseDisabled=source.pauseDisabled;
+        if(planet.showRtsAIRule)target.rtsAI=source.rtsAI;
     }
-    void choose(CampaignRules choice){local=copy(choice);}
-    void follow(){local=null;}
+    CampaignRules setupDraft(){
+        var draft=new CampaignRules();
+        copyShared(planet.campaignRules,draft);
+        return draft;
+    }
+    void saveSetup(CampaignRules draft){
+        if(!state.isMenu()||net.active())return;
+        copyShared(draft,planet.campaignRules);
+        planet.saveRules();
+    }
 
     private static Difficulty difficulty(Rules r){
         String name=r.tags.get(level);
@@ -58,8 +64,10 @@ final class ChallengeDifficulty {
         Events.on(WaveEvent.class,e->{if(!net.client()&&active(state.rules))state.wavetime*=difficulty(state.rules).waveTimeMultiplier;});
     }
     void apply(Rules r){
-        if(ChallengePlan.sector(r)==null||r.planet!=planet)return;
-        var choice=copy(selected());
+        if(!state.isMenu()||net.active()||ChallengePlan.sector(r)==null||r.planet!=planet)return;
+        apply(r,setupDraft());
+    }
+    private void apply(Rules r,CampaignRules choice){
         r.tags.put(level,choice.difficulty.name());
         if(planet.showRtsAIRule)r.tags.put(rts,Boolean.toString(choice.rtsAI));
         boolean previous=r.teams.get(r.waveTeam).rtsAi;
@@ -96,19 +104,34 @@ final class ChallengeDifficulty {
         });
     }
 
+    private static boolean canEdit(Rules r){
+        return state.rules==r&&!net.client()&&state.isGame()&&!state.isEditor()&&ChallengePlan.sector(r)!=null;
+    }
+    void applyCurrent(Rules r,CampaignRules draft){
+        if(!canEdit(r)||r.planet!=planet)return;
+        apply(r,draft);
+        FogSwitch.changed();
+        if(net.server())Call.setRules(r);
+    }
     static void editCurrent(){
         var r=state.rules;
-        if(net.client()||!state.isGame()||state.isEditor()||ChallengePlan.sector(r)==null)return;
-        var editor=new ChallengeDifficulty(r.planet);editor.choose(from(r));editor.show(r);
+        if(canEdit(r))new ChallengeDifficulty(r.planet).show(r);
     }
     void show(){show(null);}
     private void show(Rules current){
-        var d=new BaseDialog(Lang.t("本局难度","Difficulty"));d.addCloseButton();
-        var draft=copy(selected());
+        var d=new BaseDialog(current==null?Lang.t("开局难度","Starting difficulty"):Lang.t("本局难度","Difficulty"));d.addCloseButton();
+        var draft=current==null?setupDraft():from(current);
+        String scope=current==null?Brief.text(
+            Lang.t("此页设置与本星战役双向同步，应用后保存。","Shared with this planet's campaign. Apply to save changes for both."),
+            Lang.t("此页设置与本星战役双向同步。应用后保存，同星新挑战沿用，已有挑战不变。",
+                "These settings sync both ways with this planet's campaign. Apply to save them for new challenges here. Existing challenges keep their own settings.")):
+            Brief.text(Lang.t("仅随本局存档保存。","Saved only in this game."),
+                Lang.t("更改仅随本局存档保存，不影响战役或新挑战。","Changes stay in this save. Campaign and new challenge settings are unchanged."));
         d.cont.pane(t->{
             t.defaults().left().pad(5);
+            int columns=Core.graphics.isPortrait()?2:5;
+            t.add(scope).wrap().width(columns*126).color(arc.graphics.Color.lightGray).row();
             t.table(row->{
-                int columns=Core.graphics.isPortrait()?2:5;
                 for(var diff:Difficulty.all){
                     row.button(diff.localized(),Styles.flatTogglet,()->draft.difficulty=diff)
                         .checked(b->draft.difficulty==diff).size(126,50).tooltip(diff.info());
@@ -121,12 +144,9 @@ final class ChallengeDifficulty {
             option(t,"pauseDisabled",draft.pauseDisabled,v->draft.pauseDisabled=v);
             if(planet.showRtsAIRule)option(t,"rtsai.campaign",draft.rtsAI,v->draft.rtsAI=v);
         }).growY();
-        if(current==null)d.buttons.button(Brief.text(Lang.t("随战役","Use campaign"),Lang.t("跟随战役设置","Use campaign")),()->{follow();d.hide();}).size(170,64);
         d.buttons.button(Lang.t("应用","Apply"),Icon.ok,()->{
-            choose(draft);
-            if(current!=null&&state.rules==current&&!net.client()&&state.isGame()&&!state.isEditor()&&ChallengePlan.sector(current)!=null){
-                apply(current);if(net.server())Call.setRules(current);
-            }
+            if(current==null)saveSetup(draft);
+            else applyCurrent(current,draft);
             d.hide();
         }).size(180,64);
         d.show();

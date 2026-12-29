@@ -31,7 +31,7 @@ public final class Viola extends Mod {
     private long next,signature;
     private final PlacementHints hints=new PlacementHints();
     private boolean failed;
-    private KeyBind select,join,remove,auto,visibility,master;
+    private KeyBind select,join,remove,auto,visibility,master,fogKey;
     static KeyBind sectorKey;
 
     public Viola(){
@@ -64,6 +64,7 @@ public final class Viola extends Mod {
         var courier=new Courier();courier.install(coverage);
         mixerFix.load();
         PhysicsFix.install();
+        ErekirHealth.install();
         new CameraFix().install();
         select=KeyBind.add("va-select",KeyCode.f2,"viola");
         join=KeyBind.add("va-join",KeyCode.f3,"viola");
@@ -72,6 +73,8 @@ public final class Viola extends Mod {
         visibility=KeyBind.add("va-visibility",KeyCode.f9,"viola");
         master=KeyBind.add("va-master",KeyCode.f10,"viola");
         sectorKey=KeyBind.add("va-sector-labels",KeyCode.unset,"viola");
+        fogKey=KeyBind.add("va-fog",KeyCode.unset,"viola");
+        FogSwitch.install();
         capture.setup();field.setup();
         var dragLayer=new PanelDrag(overlay,()->!failed&&!coverage.active()
             &&Core.settings.getBool("va-enabled",true)&&Core.settings.getInt("va-opacity",90)>0);
@@ -79,10 +82,12 @@ public final class Viola extends Mod {
         ui.hudGroup.addChild(new SelectionHud(overlay));
         coverage.install(KeyBind.add("va-coverage",KeyCode.apostrophe,"viola"),join);
         threats.install();
+        new Battle().install();
         fade.install();
         CoverageRings.install(coverage::projectorShown,coverage::healing);
         var snapshots=new SectorSnapshots();snapshots.install();
         new PlanetTools().install();
+        LaunchPlan.install();
         ChallengeDialog.install();
         ViolaMenu.install(ChallengeBrowser::open,snapshots::library);
         boolean gear=XGear.install();
@@ -97,9 +102,12 @@ public final class Viola extends Mod {
             t.checkPref("va-native",false);
             t.checkPref("va-sector-labels",false);
             t.checkPref("va-auto-coverage",true);
+            heading(t,"va-battle-title");
             t.checkPref(Threats.key,true);
+            BattleSettings.add(t);
             heading(t,"va-courier-title");
             CourierSettings.add(t,courier);
+            Multiplayer.add(t);
             heading(t,"va-visual");
             PreviewPulse.add(t);
             t.checkPref("va-round",true);
@@ -133,6 +141,7 @@ public final class Viola extends Mod {
             heading(t,"va-vanilla-fixes");
             t.checkPref(MixerFix.key,true,mixerFix::apply);
             t.checkPref(PhysicsFix.key,true);
+            t.checkPref(ErekirHealth.key,true);
             t.checkPref("va-camera-fix",true);
             if(gear){heading(t,"va-x");t.checkPref(XGear.key,false);}
             refreshSettings(t);
@@ -161,11 +170,13 @@ public final class Viola extends Mod {
         for(String key:fadeKeys)Core.settings.put(key,fadeDefault(key));
         Core.settings.put(MixerFix.key,true);
         Core.settings.put(PhysicsFix.key,true);
+        Core.settings.put(ErekirHealth.key,true);
         Core.settings.put("va-camera-fix",true);
         Core.settings.put(XGear.key,false);
         Core.settings.put("va-sector-labels",false);
-        Core.settings.put("va-auto-coverage",true);CourierSettings.defaults();
+        Core.settings.put("va-auto-coverage",true);CourierSettings.defaults();BattleSettings.defaults();Multiplayer.defaults();
         Core.settings.put(Threats.key,true);
+        Core.settings.put(TurretPanel.fillKey,true);Core.settings.put(TurretPanel.alphaKey,TurretPanel.initial);
         Core.settings.put("va-panel-grid",0);Core.settings.put("va-panel-snap",35);
         Core.settings.put("va-panel-radius",8);Core.settings.put("va-panel-tiles",true);
         Core.settings.put("va-align-name",0);Core.settings.put("va-align-value",2);
@@ -220,7 +231,7 @@ public final class Viola extends Mod {
             if(draw){
                 if(groups.paste.after())next=0;
                 if(!ui.hudfrag.shown())return;
-                threats.draw();
+                threats.draw(coverage);
                 if(field.active){
                     try{field.draw(projection,history);}catch(RuntimeException|LinkageError err){
                         field.reset();Log.err("Viola: resource map switched off",err);
@@ -243,6 +254,7 @@ public final class Viola extends Mod {
             &&(ui.consolefrag==null||!ui.consolefrag.shown());
         boolean keys=shortcuts&&(!Core.scene.hasMouse()||Core.scene.getHoverElement() instanceof PanelDrag);
         if(shortcuts){
+            if(!fogKey.isUnset()&&Core.input.keyTap(fogKey))FogSwitch.input();
             threats.input();
             boolean wasField=field.active;
             field.input();

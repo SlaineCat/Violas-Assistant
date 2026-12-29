@@ -40,6 +40,7 @@ final class ChallengeGame {
         r.editor=false;r.pvp=false;r.allowEditRules=false;
         plan.apply(r);
         plan.difficulty.apply(r);
+        ErekirHealth.apply(plan.sector);
         Schematics.placeLoadout(plan.blueprint,x,y,r.defaultTeam);
         var landed=world.build(x,y);
         if(landed==null||landed.block!=plan.core()||landed.team!=r.defaultTeam)throw new IllegalStateException(Lang.t("核心放置失败","Could not place core"));

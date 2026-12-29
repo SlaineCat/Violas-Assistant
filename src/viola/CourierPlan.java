@@ -23,6 +23,7 @@ final class CourierPlan {
         // Both desktop versions assign a fresh coloredName() on explicit move, mode or stance
         // commands (including Stop). Selection alone never writes this transient marker.
         String commandStamp;
+        mindustry.entities.units.UnitController controller;
         final double acceptedFlag;
         final Building core;
         final Item item;
@@ -35,8 +36,11 @@ final class CourierPlan {
             this(unit,seed.core,seed.item());
         }
         Trip(Unit unit,Building core,Item item){
-            this.unit=unit;id=unit.id;commandStamp=unit.lastCommanded;acceptedFlag=unit.flag;this.core=core;this.item=item;
+            this.unit=unit;id=unit.id;commandStamp=unit.lastCommanded;controller=unit.controller();
+            acceptedFlag=unit.flag;this.core=core;this.item=item;
         }
+        // A pilot can board and leave between updates without writing lastCommanded.
+        boolean interrupted(){return unit.controller()!=controller||unit.lastCommanded!=commandStamp;}
         float remaining(double now,Building nextCore){
             float speed=Math.max(.1f,unit.speed());
             float eta=Math.max(0,(float)(ready-now));

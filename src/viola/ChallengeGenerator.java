@@ -21,6 +21,8 @@ public final class ChallengeGenerator {
         net=new mindustry.net.Net(null);mods=new mindustry.mod.Mods();maps=new mindustry.maps.Maps();
         Core.assets=new arc.assets.AssetManager(Core.files::internal,false);
         mindustry.gen.Groups.init();content=new ContentLoader();state=new GameState();world=new World();
+        // ContentLoader.init populates this registry. Without it LogicBuild drops code on map read.
+        logicVars=new mindustry.logic.GlobalVars();
         mindustry.graphics.CacheLayer.init();content.createBaseContent();content.init();
         waves=new Waves();logic=new Logic();indexer=new mindustry.ai.BlockIndexer();
         spawner=new mindustry.ai.WaveSpawner();asyncCore=new mindustry.async.AsyncCore();

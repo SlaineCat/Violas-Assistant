@@ -101,6 +101,7 @@ final class PanelLayout {
     }
     private final Cell warning=new Cell();
     private int risk;
+    int warningFlags(){return risk;}
     static String warningText(int flags){
         return switch(flags){
             case DangerMap.GUN->Lang.t("进入敌方炮塔射程","In enemy turret range");
@@ -184,8 +185,9 @@ final class PanelLayout {
         if(risk!=0){
             warning.set(font,tint(powerColor,mindustry.gen.Iconc.warning+" "+warningText(risk)),alpha,invalidate);
             width=Math.max(width,warning.glyph.width+unit*1.7f);height+=unit*2.15f;
-            if(count==0)accent.set(powerColor);
         }
+        // A nearby production header can carry the text for these independent outlines.
+        if(count==0&&(risk!=0||footer.count==0))accent.set(powerColor);
         // Measure unrounded content, then pad once around the entire grid (including the footer).
         peakWidth=Math.max(peakWidth,width);
         peakHeight=Math.max(peakHeight,height+footerHeight);

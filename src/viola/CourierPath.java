@@ -7,18 +7,21 @@ import java.util.*;
 
 /** Shared air-only geometry. Native ground flow fields neither avoid these disks nor end at transfer range. */
 final class CourierPath {
-    static final class Disk implements QuadTree.QuadTreeObject {
+    static class Disk implements QuadTree.QuadTreeObject {
         float x,y,r;
+        boolean active(){return true;}
         public void hitbox(Rect out){out.setCentered(x,y,2*r);}
     }
     private final ArrayList<Disk> pool=new ArrayList<>();
     private final Seq<Disk> near=new Seq<>(Disk.class);
     private final QuadTree<Disk> tree;
+    final CourierCrowds crowds;
     private final float left,bottom,right,top;
     private int count;
     CourierPath(float left,float bottom,float right,float top){
         this.left=left;this.bottom=bottom;this.right=right;this.top=top;
         tree=new QuadTree<>(new Rect(left,bottom,right-left,top-bottom).grow(1));
+        crowds=new CourierCrowds(tree.bounds);
     }
     void reset(){tree.clear();count=0;}
     void add(float x,float y,float range){
@@ -27,18 +30,24 @@ final class CourierPath {
         Disk d=pool.get(count++);d.x=x;d.y=y;d.r=range;tree.insert(d);
     }
     boolean inside(float x,float y){return x>=left&&x<=right&&y>=bottom&&y<=top;}
-    // Test the whole segment, not just grid cell centers. Split long diagonals to keep queries local.
+    boolean passable(float x,float y,float tx,float ty,float pad){
+        return clear(x,y,tx,ty,pad)&&crowds.clear(x,y,tx,ty,pad);
+    }
     boolean clear(float x,float y,float tx,float ty,float pad){
-        if(count==0)return true;
+        return count==0||clear(tree,near,x,y,tx,ty,pad);
+    }
+    // Test the whole segment, not just grid cell centers. Split long diagonals to keep queries local.
+    static <T extends Disk> boolean clear(QuadTree<T> tree,Seq<T> near,float x,float y,float tx,float ty,float pad){
         float dx=tx-x,dy=ty-y;
         if(Math.max(Math.abs(dx),Math.abs(dy))>512){
             float mx=x+dx*.5f,my=y+dy*.5f;
-            return clear(x,y,mx,my,pad)&&clear(mx,my,tx,ty,pad);
+            return clear(tree,near,x,y,mx,my,pad)&&clear(tree,near,mx,my,tx,ty,pad);
         }
         near.clear();tree.intersect(Math.min(x,tx)-pad,Math.min(y,ty)-pad,Math.abs(dx)+2*pad,Math.abs(dy)+2*pad,near);
         float len2=dx*dx+dy*dy;
         for(int i=0;i<near.size;i++){
             var d=near.get(i);
+            if(!d.active())continue;
             float t=len2==0?0:Mathf.clamp(((d.x-x)*dx+(d.y-y)*dy)/len2);
             if(Mathf.dst2(x+t*dx,y+t*dy,d.x,d.y)<=Mathf.sqr(d.r+pad))return false;
         }
@@ -110,7 +119,7 @@ final class CourierPath {
             work++;
             float dist=Mathf.dst(n.x,n.y,gx,gy),fraction=Math.min(1,Math.max(0,radius-2)/Math.max(.001f,dist));
             float tx=gx+(n.x-gx)*fraction,ty=gy+(n.y-gy)*fraction;
-            if((work==1||work%8==0||dist<=radius+2*step)&&clear(n.x,n.y,tx,ty,pad)){
+            if((work==1||work%8==0||dist<=radius+2*step)&&passable(n.x,n.y,tx,ty,pad)){
                 path.add(new Vec2(tx,ty));
                 for(Node at=n;at.prev!=null;at=at.prev)path.add(new Vec2(at.x,at.y));
                 break;
@@ -121,7 +130,7 @@ final class CourierPath {
                 if(!inside(nx,ny))continue;
                 float cost=n.g+(i*j==0?step:step*Mathf.sqrt2);
                 Node old=seen.get(Point2.pack((int)nx/step,(int)ny/step));
-                if(old!=null&&old.g<=cost+.001f||!clear(n.x,n.y,nx,ny,pad))continue;
+                if(old!=null&&old.g<=cost+.001f||!passable(n.x,n.y,nx,ny,pad))continue;
                 push(nx,ny,cost,Math.max(0,Mathf.dst(nx,ny,gx,gy)-radius),n);
             }
         }

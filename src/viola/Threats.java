@@ -14,7 +14,7 @@ import mindustry.entities.units.BuildPlan;
 import mindustry.game.EventType.*;
 import mindustry.game.Team;
 import mindustry.gen.Building;
-import mindustry.graphics.Layer;
+import mindustry.input.InputHandler;
 import mindustry.world.Block;
 import mindustry.world.blocks.ConstructBlock.ConstructBuild;
 import mindustry.world.blocks.defense.turrets.BaseTurret.BaseTurretBuild;
@@ -28,59 +28,74 @@ final class Threats {
     static final String key="va-threats";
     private KeyBind bind;
     private DangerMap map;
+    final TurretRanges ranges=new TurretRanges();
     private final ArrayList<Zone> zones=new ArrayList<>();
     private final ArrayList<ConstructBuild> construction=new ArrayList<>();
     private final Rect view=new Rect();
     private final Color saved=new Color();
-    private long next;
+    private long next,nextRanges;
     private int frame;
     private Team own;
-    private boolean failed;
-    final Map<Integer,Alert> alerts=new LinkedHashMap<>();
+    private boolean failed,placing;
+    // Revisit in current plan order, even when a moving blueprint overlaps its old position.
+    final Map<Integer,Alert> alerts=new LinkedHashMap<>(16,.75f,true);
     static final class Alert {
-        final Flow.Cluster single=new Flow.Cluster();
-        final Block block;
+        final Flow.Site site;
         int flags,seen;
-        boolean grouped;
-        Alert(int x,int y,Block b){block=b;single.sites.add(new Flow.Site(x,y,0,b,null));}
+        WarningGroups.Group group;
+        boolean covered;
+        Alert(int x,int y,Block b){site=new Flow.Site(x,y,0,b,null);}
     }
     void install(){
         bind=KeyBind.add(key,KeyCode.unset,"viola");
         Events.on(WorldLoadBeginEvent.class,e->reset());
         Events.on(ResetEvent.class,e->reset());
     }
-    void reset(){map=null;own=null;zones.clear();construction.clear();alerts.clear();next=0;failed=false;}
+    void reset(){map=null;own=null;zones.clear();construction.clear();alerts.clear();ranges.reset();next=nextRanges=0;failed=false;}
     void input(){
         if(bind!=null&&!bind.isUnset()&&Core.input.keyTap(bind)&&!ui.consolefrag.shown()){
             boolean on=!Core.settings.getBool(key,true);Core.settings.put(key,on);
             ui.showInfoFade(Brief.text(
-                on?Lang.t("射程与预警：开","Ranges and alerts: on"):Lang.t("射程与预警：关","Ranges and alerts: off"),
-                on?Lang.t("射程与建造预警已开启","Turret ranges and building alerts enabled"):Lang.t("射程与建造预警已关闭","Turret ranges and building alerts disabled")),1.5f);
+                on?Lang.t("自动射程与预警：开","Auto ranges and alerts: on"):Lang.t("自动射程与预警：关","Auto ranges and alerts: off"),
+                on?Lang.t("临战射程与建造预警已开启","Combat ranges and building alerts enabled"):Lang.t("临战射程与建造预警已关闭","Combat ranges and building alerts disabled")),1.5f);
         }
     }
-    void draw(){
-        if(!Core.settings.getBool(key,true)){if(map!=null)reset();return;}
+    void draw(Coverage coverage){
+        boolean automatic=Core.settings.getBool(key,true),manual=coverage.turretsShown();
+        if(!automatic&&!manual){if(map!=null)reset();return;}
         if(failed)return;
         try{
-            long now=System.nanoTime()/1_000_000L;
-            if(now>=next||own!=player.team()){
-                own=player.team();scan();next=now+250;
-            }
-            if(map.zones.isEmpty()){alerts.clear();return;}
-            Core.camera.bounds(view);drawEdges();collect();
+            update(control.input,coverage.turrets,automatic,manual,System.nanoTime()/1_000_000L);
+            Core.camera.bounds(view);
+            drawEdges(automatic,manual?coverage.turrets.opacity():0);
         }catch(RuntimeException|LinkageError e){
             reset();failed=true;Log.err("Viola: range HUD suspended until next map",e);
         }
     }
+    void update(InputHandler in,TurretPanel panel,boolean automatic,boolean manual,long now){
+        if(own!=player.team()){reset();own=player.team();}
+        if(now>=next||map==null){
+            scan();next=now+250;nextRanges=0;
+        }
+        boolean changed=ranges.observe(in.selectedUnits,in.commandMode,own,state.tick);
+        boolean active=!manual&&!in.isBreaking()&&(in.isPlacing()||in.isUsingSchematic()||in.linePlans.any());
+        boolean refresh=changed||placing!=active||now>=nextRanges||ranges.stale(panel,manual);
+        if(refresh){
+            placing=active;
+            ranges.refresh(panel,manual,map,state.tick);nextRanges=now+100;
+            if(!manual)ranges.controlled(map,own,player.unit(),placing);
+        }
+        if(automatic&&!map.zones.isEmpty())collect(in,refresh&&!manual);else alerts.clear();
+    }
     private void scan(){
-        zones.clear();construction.clear();
+        zones.clear();construction.clear();ranges.beginScan();
         var builds=mindustry.gen.Groups.build;
         for(int i=0;i<builds.size();i++){
             Building b=builds.index(i);
             if(b instanceof ConstructBuild c && b.team==own){construction.add(c);continue;}
-            if(b instanceof BaseTurretBuild t){
-                Zone zone=visibleZone(t,own);
-                if(zone!=null)zones.add(zone);
+            if(b instanceof BaseTurretBuild t&&t.team!=own&&t.isValid()){
+                Zone zone=zone(t);
+                if(zone!=null){zones.add(zone);ranges.add(t,zone,own);}
             }
         }
         var rules=state.rules;
@@ -89,30 +104,37 @@ final class Threats {
             && rules.dropZoneRadius>0 && Float.isFinite(rules.dropZoneRadius)){
             for(var tile:spawner.getSpawns())zones.add(new Zone(rules.waveTeam,tile.worldx(),tile.worldy(),rules.dropZoneRadius,true,false,false,0));
         }
-        if(map==null||!map.zones.equals(zones))map=new DangerMap(zones);
+        if(map==null||!map.zones.equals(zones))map=new DangerMap(zones,false);
     }
-    static Zone visibleZone(BaseTurretBuild b,Team own){
-        // Filter sources before reading range/ammo: hidden turrets must not even clip visible arcs.
-        if(b.team==Team.derelict||(b.team!=own&&state.rules.fog&&b.inFogTo(own)))return null;
-        float radius=b.range();if(!(radius>0&&Float.isFinite(radius)))return null;
+    static Zone zone(BaseTurretBuild b){
+        if(b.team==null||b.team==Team.derelict)return null;
+        float radius;
         boolean ground=false,under=false;float min=0;
         if(b instanceof TurretBuild gun && b.block instanceof Turret turret){
-            ground=attacks(turret,gun.peekAmmo());under=turret.targetUnderBlocks;min=Math.max(0,gun.minRange());
-        }
+            var ammo=TurretReady.ammo(gun,turret);
+            // Potential placement risk survives supply outages, including an incomplete stack.
+            if(ammo==null)ammo=gun.peekAmmo();
+            ground=attacks(turret,ammo);under=turret.targetUnderBlocks;
+            radius=turret.range+(ammo==null?0:ammo.rangeChange);
+            min=Math.max(0,turret.minRange+(ammo==null?0:ammo.minRangeChange));
+        }else radius=b.range();
+        if(!(radius>0&&Float.isFinite(radius)))return null;
         return new Zone(b.team,b.x,b.y,radius,false,ground,under,min);
     }
-    private void drawEdges(){
+    private void drawEdges(boolean automatic,float fill){
         float z=Draw.z();saved.set(Draw.getColor());
         try{
-            Draw.z(Layer.overlayUI+.14f);
+            Draw.z(InfoLayer.base()+.14f);
             double scale=Core.graphics.getWidth()/(double)view.width;
+            ranges.draw(view,scale,fill);
+            if(!automatic)return;
             for(var arc:map.arcs){
                 Zone s=arc.zone();float r=s.radius();
                 if(!view.overlaps(s.x()-r-1,s.y()-r-1,2*r+2,2*r+2))continue;
                 float dx=Math.max(Math.abs(view.x-s.x()),Math.abs(view.x+view.width-s.x()));
                 float dy=Math.max(Math.abs(view.y-s.y()),Math.abs(view.y+view.height-s.y()));
                 if(r>2&&dx*dx+dy*dy<(r-2)*(r-2))continue;
-                Draw.color(s.team().color,s.spawn()?.98f:s.team()==own?.58f:.9f);
+                Draw.color(s.team().color,.98f);
                 drawArc(arc,scale);
             }
         }finally{Draw.color(saved);Draw.z(z);}
@@ -136,25 +158,33 @@ final class Threats {
             ix=x;iy=y;ox=u;oy=v;
         }
     }
-    private void collect(){
+    private void collect(InputHandler in,boolean showRanges){
         frame++;
-        var in=control.input;
         for(var c:construction)if(c.isValid()&&c.team==own&&!c.activeDeconstruct&&c.current!=null&&c.current!=c.previous)
-            check(c.tileX(),c.tileY(),c.current);
-        for(var p:player.unit().plans())plan(p);
-        for(var p:in.selectPlans)plan(p);
-        for(var p:in.linePlans)plan(p);
+            check(c.tileX(),c.tileY(),c.current,showRanges);
+        for(var p:player.unit().plans())plan(p,showRanges);
+        for(var p:in.selectPlans)plan(p,showRanges);
+        for(var p:in.linePlans)plan(p,showRanges);
         Block b=in.block;
         if(b!=null&&!in.isBreaking()&&in.selectPlans.isEmpty()&&in.linePlans.isEmpty()&&!Core.scene.hasDialog()&&!Core.scene.hasMouse())
-            check(World.toTile(Core.input.mouseWorldX()-b.offset),World.toTile(Core.input.mouseWorldY()-b.offset),b);
+            check(World.toTile(Core.input.mouseWorldX()-b.offset),World.toTile(Core.input.mouseWorldY()-b.offset),b,showRanges);
         alerts.values().removeIf(a->a.seen!=frame);
     }
-    private void plan(BuildPlan p){if(!p.breaking&&p.block!=null)check(p.x,p.y,p.block);}
-    private void check(int x,int y,Block block){
+    private void plan(BuildPlan p,boolean showRanges){if(!p.breaking&&p.block!=null)check(p.x,p.y,p.block,showRanges);}
+    private void check(int x,int y,Block block,boolean showRanges){
         if(world.tile(x,y)==null)return;
+        if(showRanges)ranges.placement(map,own,x,y,block);
         int flags=map.risk(own,x,y,block);if(flags==0)return;
+        recordAlert(x,y,block,flags);
+    }
+    void recordAlert(int x,int y,Block block,int flags){
         int pos=Point2.pack(x,y);Alert a=alerts.get(pos);
-        if(a==null||a.block!=block)alerts.put(pos,a=new Alert(x,y,block));
-        a.flags=flags;a.seen=frame;a.grouped=false;
+        // Construction, queue and cursor can describe different footprints at the same tile.
+        if(a!=null&&a.seen==frame){
+            flags|=a.flags;
+            if(a.site.block.size>=block.size)block=a.site.block;
+        }
+        if(a==null||a.site.block!=block)alerts.put(pos,a=new Alert(x,y,block));
+        a.flags=flags;a.seen=frame;
     }
 }

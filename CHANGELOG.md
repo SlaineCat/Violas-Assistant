@@ -1,5 +1,103 @@
 # 版本记录
 
+## 0.7.27 · 战斗辅助、行星物流与房主联机 / Combat, planetary logistics and multiplayer hosting
+
+- 自 0.7.11 以来，新增部队战绩、攻核预估、窄口通行和避炮、塞普罗发射台统筹、房主移动辅助和配送。下方 0.7.12～0.7.26 的改动均包含在本次更新中。
+- Since 0.7.11, this release adds squad statistics, assault estimates, bottleneck guidance, turret avoidance, Serpulo launch planning and host-managed assistance and deliveries. It includes the changes listed below for 0.7.12–0.7.26.
+
+- 弹药条并入敌塔血条框，液体炮塔增加弹液图标。修复炮塔类型名称和色标透明的问题。按核心数据库逆序列出实际敌塔，按当前主弹药分色、筛选并同步射程。冷却剂不拆行。
+- Enemy turret ammo appears directly below health, with an icon for liquid ammunition. Fixed invisible turret labels and swatches. Range filters list enemy turrets in reverse database order and track their current ammunition, ignoring coolant changes.
+
+## 0.7.26 · 战争迷雾、挑战难度与敌方炮塔 / Fog of war, challenge settings and turret ranges
+
+- 新增战争迷雾快捷键，默认未绑定。关雾保存保留探索记录，联机仅房主切换。创建挑战与本星战役共用难度，开局后独立保存。
+- 范围效果按布防和进攻选页，隐藏不可用项。建造、亲控和指挥会显示能攻击当前目标的敌塔边线。停火塔隐藏射程，仍参与预警和避让。悬停敌塔可看剩余发数、供电或弹液比例。
+- Bind a key to toggle fog of war. Exploration survives saves with fog off. Only the host can toggle fog in multiplayer. Applying difficulty at challenge setup also updates the planet’s campaign settings. Existing saves stay independent.
+- Coverage opens to the relevant tab and hides unavailable options. Building, piloting and commanding show nearby turrets that can fire at the target. Inactive turrets still count for warnings and avoidance. Hover over an enemy turret to check volleys, power or liquid.
+
+## 0.7.25 · 房主移动辅助与外卖平台 / Multiplayer assistance and deliveries
+
+- 「联机」里可关闭移动辅助、仅辅助房主（默认）或辅助本队所有玩家。按实际下令人判断归属。追加指令按路段区分下令人。队友改令、换队、接管或离开时交还控制。
+- 房主统一管理配送，沿用原生处理器配置和货物传输。允许联机配送默认勾选，统筹运输总开关仍默认关。配送开启时房主本地存档保留货单，队友加入时无需同步货单。即使停运，本队带配送标记的处理器也只允许房主放置、改程序和改线。
+- Hosts can turn movement assistance off, assist their own orders (default) or assist every teammate. Actual command ownership determines who receives guidance.
+- Hosts manage dispatch through native processor and inventory updates. Multiplayer deliveries require the main courier switch, off by default. Host saves retain manifests only while dispatch is enabled. Only the host can place or edit marked processors for this team, even when deliveries are off.
+
+## 0.7.24 · 让行、岔路和防爆闸门 / Yielding, local detours and blast doors
+
+- 混编队按速度、转向和车身长度估算通行先后。慢车有安全空位时靠边，跟车随前车调速。坦克提前转向并沿车头贴墙过弯。
+- 连续弯道遇堵时可走附近能汇合的安全岔路。可感应开启的己方自动门参与寻路，实际开关和碰撞由游戏处理。
+- Faster arrivals get priority. Slower units can pull aside and rejoin. Tanks start turning earlier and can follow walls through tight bends.
+- Congested units can take a nearby safe fork. Eligible units plan through friendly automatic doors and wait for them to open.
+
+## 0.7.23 · 窄弯转向与快车优先 / Steering and passage priority
+
+- 通行与射程避让共用转向控制。履带坦克先对正，舰艇沿舰首推进过弯。小单位跟车稍留间距。
+- 混编队在入口有空间时优先放行可先通过的快车。已进入单车道的单位继续前进。急弯会增加重型单位的通过时间。
+- Tanks line up before advancing and ships turn under power. Smaller units leave a little extra space. Faster arrivals get priority where there is room to yield. Tight turns can take longer for heavy units.
+
+## 0.7.22 · E 星开局、建造预警与世界处理器 / Erekir starts, build warnings and world processors
+
+- 原版优化新增默认开启的 E 星开局补血。新开战役区块和区块挑战按已核实的新旧上限差额补回双方建筑血量，保留原图和已有存档。
+- 炮塔与出生点建造预警按 10 格合并。两种风险一起显示，保留各处危险占地，移动整张蓝图时可复用轮廓。
+- 修复区块挑战读取地图时清空世界处理器代码的问题。已存为空的程序需要完好快照或新挑战。
+- New campaign sectors and challenges on Erekir restore verified HP increases for both sides by default. Nearby build warnings share a label within 10 tiles. Sector challenges preserve world processor programs. Previously erased programs require an intact snapshot or a fresh challenge.
+
+## 0.7.21 · 连续窄弯与安全岔路 / Switchbacks and safe forks
+
+- 陆军和海军单次移动可沿连续弯道自动分段，按地形碰撞范围对齐，前方腾位再跟进。不会修改碰撞、拆墙、停火或清空后续命令。
+- 两项移动辅助都开启时，选岔路前先查到终点的全程安全路径，不因近路更短就钻进炮塔射程。确实无安全通道时仍允许穿越火力区。
+- One ground or naval move can follow successive bends. Units align to their tile hitboxes and yield to the front without altering collisions, weapons or queued orders. With both assists on, check for a safe route before the fork, not just at the turret boundary.
+
+## 0.7.20 · 必经通道和临战射程 / Crossings and combat ranges
+
+- 陆军、海军先找可通行的安全绕路，未找到时交回原版推进，不再沿射程边缘挤向死路。穿过必经火力区仍会受伤。
+- 临战只画附近能威胁部队的敌塔边线。范围效果新增炮塔页，可随队、按空地或炮种筛选，独立分色填充。保留建造和出生点预警。
+- 战斗信息和范围不再被战争迷雾隐藏。只显示一个核心时，血条与地图标记均不编号。
+- Ground and naval units use passable detours and fall back to native orders when no safe route is found. They can take fire at unavoidable crossings. Automatic outlines follow nearby threats; Coverage → Turrets adds target and type filters with separate fills. Build and spawn warnings remain independent. Fog no longer hides local combat information. Single core targets have no number.
+
+## 0.7.19 · 战斗辅助 / Combat assistance
+
+- 指挥部队显示合计血量、半血以下金线、跨编队战绩与双向 DPS。可见敌建悬停血条、底部多核心血条和带编号的地图标记，白条提示刚刚受伤或恢复。
+- 选兵指向敌核按 Insert 比较强攻、拆防和游击的兵力预估。单人指挥新增窄口通行、低风险分流和射程避让，均可在「战斗」中关闭。原有炮塔射程与建造预警不变。
+- Squad health, low-health ticks, damage rates and battle losses, enemy hover HP and stacked core bars with matching markers. Use Insert on a visible enemy core to compare assault estimates. Single-player steering can queue at short bottlenecks and avoid turrets. Disable each assist separately in Combat.
+
+## 0.7.18 · 取消选择即收起自动治疗页 / Deselecting repair blocks
+
+- 放下小修理器、修理投影或再生投影器后，自动打开的「范围效果 · 治疗」立即收起，不必再选其他建筑。仍可手动打开治疗页查看覆盖。超速页不变。
+- Automatic repair coverage closes as soon as you deselect a Mender, Mend Projector or Regen Projector. Manual views and overdrive behavior are unchanged.
+
+## 0.7.17 · 首批回执与补水 / Landing confirmation and refill pauses
+
+- 接收端在首批真实着陆后显示数量与回执。修正接收台正常补水引发的误停；缺水或拥堵时暂停已有未满进度，不重复计入供货。
+- Show first-batch receipts at the destination after a confirmed landing. Allow refilling during cooldown and preserve partial progress while a managed receiver is dry or blocked.
+
+## 0.7.16 · 首批续发与接收台轮换 / First shipments and shared landing pads
+
+- 未验证的高级发射台可在离区后送出已满载的一批，按剩余进度、储备、供能及原版接收条件结算。多台轮流接收同一种物品时，不再把等待轮次误算为堵塞。
+- A fully loaded advanced pad can finish one initial shipment while away. Returning to the source settles its cargo and oil once. Sharing an import timer across pads no longer causes spurious throttling.
+
+## 0.7.15 · 行星物流收支 / Planetary logistics
+
+- 单人 S 星高级台达到储备线即可支援，保留提前进料；按真实发射、补货、超速和接收能力协调多地供货。离区随游戏时间补库、限流与续运，不加载其他地图。
+- 区块统计和统筹页新增物流收支，区分自产、余量、库存变化、输出、接收，保留原版统计。
+- Serpulo reserves open at equality. Verified advanced pads share receiving capacity and respond to water shortages or blocked outputs. Away sectors follow game time without loading other maps. A separate logistics table distinguishes local production, surplus, stock changes, dispatch and receipts.
+
+## 0.7.14 · 重进存档继续配送 / Resume courier orders
+
+- 保存空机取货任务、多站顺序、各站货量、班次和剩余装卸冷却。读档按原生单位、实际货物和有效连接续单；暂停时立即再次保存也保留尚未恢复的货单。兼容旧版记录。
+- Single-player saves now retain pending pickups, remaining stops and quantities, route slots and cooldowns. Reloading verifies units, cargo and live links before resuming. Older records remain readable.
+
+## 0.7.13 · 发射台统筹规划 / Launch Pad Planner
+
+- 单人 S 星可从区块统计或暂停菜单集中改向，锁定指定渠道。高级发射台可由连接的处理器按核心库存数量或比例控制；离区以实际发射和补货估算，接收沿用原版。
+- Lock routes before redirecting Serpulo exports from sector stats or the pause menu. Sectors with recorded pads may be redirected before shipping. In single player, linked processors can gate advanced launch pads by core stock or percentage. Taking control stops the program. Its backup travels with schematics. Editing the marker can erase it. Uncheck and confirm to restore with current links.
+
+## 0.7.12 · 外卖保留量和机群避让 / Courier reserves and traffic
+
+- 幻型和巨像各可派 0～24 架，默认 6，优先留足保留数。核心每种物资保留上限改为 10,000，默认 2,000。
+- 运输机按群绕过密集友机。固定航线优先延续原机组，有空位再补缺，临期可另派救援机。
+- Poly and Mega dispatch limits now range from 0 to 24 (default 6) after reserves. Core stock reserves go up to 10,000 per item (default 2,000). Couriers avoid dense formations, keep established routes and cover delayed deliveries.
+
 ## 0.7.11 · 外卖平台、范围规划与面板布局 / Courier Service, coverage and panel layout
 
 - 自 0.7.0 以来：新增可拖动、吸附并记住位置的生产面板、F2 顶部读数、雷达与治疗预估、智能超速视图，以及默认关闭的单人“外卖平台”。下方 0.7.1～0.7.10 为本次合入的开发阶段记录。

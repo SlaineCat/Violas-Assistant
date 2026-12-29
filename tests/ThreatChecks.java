@@ -82,17 +82,17 @@ final class ThreatChecks {
             rules.fog=true;
             var turret=(mindustry.world.blocks.defense.turrets.BaseTurret)Blocks.duo;
             var source=turret.new BaseTurretBuild(){
-                boolean hidden=true;
-                @Override public boolean inFogTo(Team team){return hidden;}
-                @Override public float range(){
-                    check(!hidden,"hidden turret sampled before visibility check");return 240;
-                }
+                @Override public boolean inFogTo(Team team){throw new AssertionError("fog cannot hide a known source");}
+                @Override public float range(){return 240;}
             };
             source.team=Team.crux;
-            check(Threats.visibleZone(source,Team.sharded)==null,"hidden source excluded from union and alerts");
-            source.hidden=false;
-            var visible=Threats.visibleZone(source,Team.sharded);
-            close(turns(visible),1,"visible source keeps its entire range under fog");
+            var visible=Threats.zone(source);
+            close(turns(visible),1,"turret range unaffected by fog");
+            source.team=Team.derelict;check(Threats.zone(source)==null,"neutral excluded");
+            var spawn=new Zone(Team.crux,80,0,40,true,false,false,0);
+            var risk=new DangerMap(List.of(gun(0,0,40),spawn),false);
+            check(risk.arcs.size()==1&&risk.arcs.get(0).zone().spawn(),"automatic filtering never hides spawns");
+            check(risk.risk(Team.sharded,0,0,Blocks.copperWall)==GUN,"no line required for build alert");
         }finally{rules.fog=fog;}
     }
     static void run(){
@@ -120,6 +120,6 @@ final class ThreatChecks {
         check(new DangerMap(List.of(new Zone(Team.crux,0,0,80,false,true,true,32))).risk(Team.sharded,1,0,Blocks.copperWall)==0,"inside minimum range");
         check(!DangerMap.attacks(Blocks.scatter,null)&&DangerMap.attacks(Blocks.duo,null),"native filters");
         check(!DangerMap.attacks(Blocks.parallax,null)&&!DangerMap.attacks(Blocks.segment,null),"tractor and anti-bullet");
-        System.out.println("PASS: fog filter, short arcs, dense and zoomed meshes, team union, spawn footprint, turret filters, combined alerts");
+        System.out.println("PASS: fog-independent warnings, short arcs, dense and zoomed meshes, team union, spawn footprint, turret filters, combined alerts");
     }
 }

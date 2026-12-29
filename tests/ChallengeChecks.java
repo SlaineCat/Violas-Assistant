@@ -16,15 +16,16 @@ import static mindustry.Vars.*;
 /** Real vanilla map generators, disposable settings and saves; no graphics or campaign profile. */
 public final class ChallengeChecks {
     static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
-    public static void main(String[] args)throws Exception{
+    static void init(Path directory){
         headless=true;Core.app=new MockApplication();Core.settings=new MockSettings();
         Core.graphics=new MockGraphics();Core.files=new MockFiles();tree=new FileTree();
-        dataDirectory=new Fi(Files.createTempDirectory(Path.of("build"),"challenge-test-").toFile());
+        dataDirectory=new Fi(directory.toFile());
         saveDirectory=dataDirectory.child("saves");saveDirectory.mkdirs();
         customMapDirectory=dataDirectory.child("maps");mapPreviewDirectory=dataDirectory.child("previews");
         net=new mindustry.net.Net(null);mods=new mindustry.mod.Mods();maps=new mindustry.maps.Maps();
         Core.assets=new arc.assets.AssetManager(Core.files::internal,false);
         mindustry.gen.Groups.init();content=new ContentLoader();state=new GameState();world=new World();
+        logicVars=new mindustry.logic.GlobalVars();
         mindustry.graphics.CacheLayer.init();content.createBaseContent();content.init();
         waves=new Waves();logic=new Logic();indexer=new mindustry.ai.BlockIndexer();
         spawner=new mindustry.ai.WaveSpawner();asyncCore=new mindustry.async.AsyncCore();
@@ -32,6 +33,9 @@ public final class ChallengeChecks {
         mainExecutor=new ThreadPoolExecutor(0,1,1,TimeUnit.SECONDS,new LinkedBlockingQueue<>()){
             @Override public void execute(Runnable preview){}
         };
+    }
+    public static void main(String[] args)throws Exception{
+        init(Files.createTempDirectory(Path.of("build"),"challenge-test-"));
         var saves=new Saves();ChallengeImports.install();
         ((mindustry.world.blocks.campaign.LandingPad)Blocks.landingPad).landSound=new arc.audio.Sound(){
             @Override public int at(float x,float y,float pitch,float volume){return -1;}

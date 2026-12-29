@@ -8,10 +8,14 @@ import static viola.CoverageIntent.Action.*;
 import arc.math.geom.*;
 import arc.mock.*;
 import arc.util.Time;
+import mindustry.ai.types.CommandAI;
 import mindustry.content.*;
 import mindustry.core.*;
 import mindustry.game.Team;
 import mindustry.gen.Building;
+import mindustry.gen.Unit;
+import mindustry.gen.UnitEntity;
+import mindustry.type.UnitType;
 import mindustry.world.Block;
 import mindustry.world.blocks.defense.*;
 import mindustry.world.blocks.defense.OverdriveProjector.OverdriveBuild;
@@ -347,9 +351,22 @@ public final class CoverageChecks {
         queue.addLast(new BuildPlan(500,500,0,Blocks.copperWall));
         check(select.apply(repair)==KEEP&&select.apply(booster)==KEEP,"manual tab owns selection and transfer");
         intent.close();check(select.apply(booster)==KEEP,"same held block stays dismissed");
-        check(select.apply(repair)==REPAIR,"repair subclass");intent.opened(heal,false);
-        check(select.apply(null)==KEEP&&select.apply(Blocks.regenProjector)==REPAIR,"repair persists empty-handed and switches");
+        for(Block source:new Block[]{Blocks.mender,Blocks.mendProjector,Blocks.regenProjector,repair}){
+            check(select.apply(source)==REPAIR,"select repair: "+source);intent.opened(heal,false);
+            check(select.apply(source)==KEEP,"still holding repair: "+source);
+            queue.addLast(new BuildPlan(8,8,0,source));
+            check(select.apply(null)==CLOSE,"deselect closes repair even with queued work: "+source);intent.close();
+            check(select.apply(null)==KEEP,"queued repair does not reopen coverage");
+        }
+        check(select.apply(Blocks.mender)==REPAIR,"reselect after cancellation");intent.opened(heal,false);
+        check(select.apply(Blocks.regenProjector)==REPAIR,"switch directly between repair blocks");
         check(select.apply(Blocks.copperWall)==CLOSE,"ordinary block closes automatic repair");intent.close();
+        check(select.apply(repair)==REPAIR,"repair subclass");intent.opened(heal,false);
+        check(select.apply(booster)==SPEED,"switch straight to overdrive instead of closing");intent.opened(speed,false);intent.close();
+        check(select.apply(Blocks.mendProjector)==REPAIR,"new repair selection");intent.opened(heal,false);intent.close();
+        check(select.apply(Blocks.mendProjector)==KEEP,"manual dismissal consumes held repair");
+        intent.opened(heal,true);
+        check(select.apply(null)==KEEP&&select.apply(Blocks.copperWall)==KEEP,"manual repair can inspect coverage empty-handed");intent.close();
         queue.addLast(new BuildPlan(8,8,0,booster));
         check(intent.observe(booster,held,queue,0,0,false)==KEEP&&select.apply(booster)==KEEP,"disabled selection and plan consumed");
         intent.reset();check(select.apply(null)==KEEP,"old queue is not new placement after reset");
@@ -365,16 +382,128 @@ public final class CoverageChecks {
         check(select.apply(Blocks.mender)==KEEP,"manual hotkey page also wins against repair");
         System.out.println("PASS: coverage construction intent, manual ownership, schematics, queue and distance");
     }
+    private static final class Troop extends UnitEntity {
+        Troop(UnitType type){
+            set(type,new CommandAI());team=Team.sharded;set(100,100);health=maxHealth=100;
+        }
+        @Override public boolean isAdded(){return true;}
+    }
+    private static void opening(){
+        init();
+        var tabs=new CoverageTabs(true,true,true);
+        var speed=CoverageTabs.Page.SPEED;var radar=CoverageTabs.Page.RADAR;
+        var repair=CoverageTabs.Page.REPAIR;var guns=CoverageTabs.Page.TURRETS;
+        var intent=new CoverageIntent();var plans=new Seq<BuildPlan>();var own=Team.sharded;
+        var gun=add(Blocks.duo,0,0);gun.tile.build=gun;
+        check(intent.opening(tabs,null,plans,own,gun,null)==speed,"friendly turret");
+        gun.team=Team.derelict;
+        check(intent.opening(tabs,null,plans,own,gun,null)==speed,"derelict turret");
+        gun.team=Team.crux;
+        check(intent.opening(tabs,null,plans,own,gun,null)==guns,"pointing at an enemy turret");
+        fogControl=new mindustry.game.FogControl();state.rules.fog=state.rules.staticFog=true;
+        check(gun.inFogTo(own)&&!gun.isDiscovered(own),"fixture: turret unseen and undiscovered");
+        check(intent.opening(tabs,null,plans,own,gun,null)==guns,"pointing at an undiscovered enemy turret");
+        for(Block block:new Block[]{Blocks.mender,Blocks.regenProjector,Blocks.copperWall,Blocks.duo,Blocks.forceProjector,
+                                     Blocks.overdriveDome,Blocks.radar}){
+            var expected=block==Blocks.overdriveDome?speed:block==Blocks.radar?radar:repair;
+            check(intent.opening(tabs,block,plans,own,gun,null)==expected,"held beats enemy: "+block);
+            plans.add(new BuildPlan(1,1,0,block));
+            check(intent.opening(tabs,null,plans,own,gun,null)==expected,"schematic beats enemy: "+block);
+            plans.clear();
+        }
+        plans.add(new BuildPlan(1,1,0,Blocks.copperWall),new BuildPlan(4,4,0,Blocks.radar),
+            new BuildPlan(7,7,0,Blocks.overdriveProjector));
+        check(intent.opening(tabs,null,plans,own,gun,null)==speed,"mixed schematic uses fixed priority");
+        check(intent.opening(new CoverageTabs(false,true,true),null,plans,own,gun,null)==radar,"skip unavailable projector");
+        plans.peek().breaking=true;
+        check(intent.opening(tabs,null,plans,own,gun,null)==radar,"ignore removal");
+        plans.clear();
+        check(intent.opening(new CoverageTabs(true,true,false),Blocks.duo,plans,own,gun,null)==guns,"hidden repair falls through");
+        var squad=new Seq<Unit>();var soldier=new Troop(UnitTypes.dagger);squad.add(soldier);
+        intent.command(own,true,squad,10);
+        check(intent.opening(tabs,null,plans,own,null,null)==speed,"idle selection");
+        var ai=(CommandAI)soldier.controller();ai.attackTarget=gun;
+        intent.command(own,true,squad,20);
+        check(intent.opening(tabs,null,plans,own,null,null)==guns,"commanding an attack");
+        check(intent.opening(tabs,Blocks.radar,plans,own,null,null)==radar,"held radar beats attack");
+        intent.command(own,false,new Seq<>(),1500);
+        check(intent.opening(tabs,null,plans,own,null,null)==guns,"just released command");
+        intent.command(own,false,squad,3021);
+        check(intent.opening(tabs,null,plans,own,null,null)==speed,"released command expires despite stale selection");
+        intent.command(own,true,squad,3100);intent.command(Team.green,false,squad,3101);
+        check(intent.opening(tabs,null,plans,own,null,null)==speed,"switching teams forgets the attack");
+        intent.command(own,true,squad,3200);intent.reset();
+        check(intent.opening(tabs,null,plans,own,null,null)==speed,"world reset forgets the attack");
+        class CountingIndex extends mindustry.ai.BlockIndexer {
+            int queries;
+            @Override public void allBuildings(float x,float y,float radius,arc.func.Cons<Building> found){
+                queries++;super.allBuildings(x,y,radius,found);
+            }
+        }
+        var buildings=new CountingIndex();indexer=buildings;
+        var enemy=new Troop(UnitTypes.dagger);enemy.team=Team.crux;enemy.set(150,100);
+        var data=enemy.team.data();state.teams.present.add(data);
+        var units=new QuadTree<Unit>(new Rect(0,0,1000,1000)){
+            int queries;
+            @Override public void intersect(float x,float y,float w,float h,arc.func.Cons<Unit> found){
+                queries++;super.intersect(x,y,w,h,found);
+            }
+        };
+        data.unitTree=units;units.insert(enemy);
+        check(enemy.inFogTo(own),"fixture: enemy unit in fog");
+        check(intent.opening(tabs,null,plans,own,null,soldier)==guns,"piloting a fighter near enemy units in fog");
+        soldier.set(900,900);
+        check(intent.opening(tabs,null,plans,own,null,soldier)==speed,"pilot far from enemy units");
+        ai.attackTarget=null;ai.targetPos=new Vec2(800,800);
+        intent.command(own,true,squad,3210);
+        check(intent.opening(tabs,null,plans,own,null,null)==speed,"moving within a safe area");
+        ai.targetPos.set(180,100);intent.command(own,true,squad,3220);
+        check(intent.opening(tabs,null,plans,own,null,null)==guns,"advance toward enemy in fog");
+        ai.targetPos.set(800,800);intent.command(own,false,squad,3230);
+        check(intent.opening(tabs,null,plans,own,null,null)==guns,"retain the issued destination after release");
+        var advancing=new Troop(UnitTypes.mace);
+        var front=new Vec2(180,100);((CommandAI)advancing.controller()).targetPos=front;
+        squad.add(advancing);
+        int before=buildings.queries+units.queries;
+        for(int i=0;i<5;i++)intent.command(own,true,squad,3231+i);
+        check(buildings.queries+units.queries==before,"observing moves does not query enemy units or buildings");
+        check(intent.opening(tabs,null,plans,own,null,null)==guns,"safe first, advance second");
+        check(buildings.queries+units.queries>before,"opening checks the destinations");
+        front.set(850,850);intent.command(own,false,squad,3236);
+        check(intent.opening(tabs,null,plans,own,null,null)==guns,"release snapshots all destinations by value");
+        intent.command(own,true,squad,3237);
+        check(intent.opening(tabs,null,plans,own,null,null)==speed,"new safe moves replace all old destinations");
+        front.set(180,100);squad.reverse();intent.command(own,true,squad,3238);
+        check(intent.opening(tabs,null,plans,own,null,null)==guns,"advance first, safe second");
+        var hauler=new Troop(UnitTypes.flare);hauler.stack.set(Items.copper,5);
+        ((CommandAI)hauler.controller()).targetPos=new Vec2(150,100);
+        intent.command(own,true,Seq.with(hauler),3240);
+        check(intent.opening(tabs,null,plans,own,null,hauler)==speed,"armed hauler replaces recent advance");
+        for(var type:new UnitType[]{UnitTypes.alpha,UnitTypes.mono,UnitTypes.poly,UnitTypes.mega,UnitTypes.oct}){
+            var support=new Troop(type);((CommandAI)support.controller()).targetPos=new Vec2(150,100);
+            intent.command(own,true,Seq.with(support),3300);
+            check(intent.opening(tabs,null,plans,own,null,support)==speed,"support near an enemy: "+type);
+        }
+        data.buildingTree=new QuadTree<>(new Rect(0,0,1000,1000));indexer.addIndex(gun.tile);
+        soldier.set(550,500);
+        check(intent.opening(tabs,null,plans,own,null,soldier)==guns,"piloting a fighter near an undiscovered building");
+        check(state.rules.fog&&state.rules.staticFog&&!gun.isDiscovered(own)&&enemy.inFogTo(own),"leave fog untouched");
+        System.out.println("PASS: manual opening, construction priority, combat selection, release and nearby enemies");
+    }
     private static void tabs(){
         init();
         var speed=CoverageTabs.Page.SPEED;var radar=CoverageTabs.Page.RADAR;var repair=CoverageTabs.Page.REPAIR;
         var s=new CoverageTabs(true,false,true);var e=new CoverageTabs(false,true,true);
         var both=new CoverageTabs(true,true,true);var only=new CoverageTabs(false,false,true);
-        check(s.order().equals(java.util.List.of(speed,repair))&&s.first()==speed,"S order");
-        check(e.order().equals(java.util.List.of(radar,repair,speed))&&e.first()==radar&&!e.enabled(speed),"E default radar, speed disabled last");
-        check(both.order().equals(java.util.List.of(speed,radar,repair))&&both.first()==speed,"mixed order");
-        check(only.first()==repair&&!only.enabled(speed)&&only.order().equals(java.util.List.of(repair,speed)),"repair fallback");
-        check(new CoverageTabs(false,false,false).first()==null,"never select a disabled tab");
+        var turrets=CoverageTabs.Page.TURRETS;
+        check(s.order().equals(java.util.List.of(speed,repair,turrets))&&s.first()==speed,"S order");
+        check(e.order().equals(java.util.List.of(radar,repair,turrets))&&e.first()==radar&&!e.enabled(speed),"E default radar, speed hidden");
+        check(both.order().equals(java.util.List.of(speed,radar,repair,turrets))&&both.first()==speed,"mixed order");
+        check(only.first()==repair&&!only.enabled(speed)&&only.order().equals(java.util.List.of(repair,turrets)),"repair fallback");
+        var none=new CoverageTabs(false,false,false);
+        check(none.first()==turrets&&none.order().equals(java.util.List.of(turrets)),"turrets usable without any build unlocks");
+        var intent=new CoverageIntent();intent.opened(turrets,true);
+        check(intent.observe(Blocks.mender,new Seq<>(),new Queue<>(),0,0,true)==KEEP,"manual gun filter owns the view");
         var mode=new CoverageMode();
         var preview=new CoveragePreview(new CoverageMap());preview.beginRadar();
         var view=new Rect(0,0,100,100);var plan=new mindustry.entities.units.BuildPlan(14,5,0,Blocks.radar);
@@ -405,6 +534,6 @@ public final class CoverageChecks {
         check(!new Coverage().active(),"safe before game content and graphics initialization");
         headless=true;Core.app=new MockApplication();Core.settings=new MockSettings();
         mindustry.gen.Groups.init();content=new ContentLoader();state=new GameState();world=new World();
-        mindustry.graphics.CacheLayer.init();content.createBaseContent();content.init();run();compareIndexer();preview();placement();repairs();tabs();
+        mindustry.graphics.CacheLayer.init();content.createBaseContent();content.init();run();compareIndexer();preview();placement();repairs();opening();tabs();
     }
 }

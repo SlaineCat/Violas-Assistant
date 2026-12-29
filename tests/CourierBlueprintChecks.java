@@ -3,6 +3,7 @@ package viola;
 import arc.Core;
 import arc.mock.*;
 import arc.struct.*;
+import arc.util.io.*;
 import java.io.*;
 import java.util.Arrays;
 import java.util.zip.DeflaterOutputStream;
@@ -12,15 +13,18 @@ import mindustry.entities.units.BuildPlan;
 import mindustry.game.*;
 import mindustry.game.Schematic.Stile;
 import mindustry.gen.Player;
+import mindustry.gen.Call;
+import mindustry.gen.ConstructFinishCallPacket;
 import mindustry.logic.GlobalVars;
 import mindustry.net.Net;
 import mindustry.world.Block;
 import mindustry.world.blocks.logic.LogicBlock;
+import mindustry.world.blocks.logic.LogicBlock.LogicBuild;
 import mindustry.world.blocks.logic.LogicBlock.LogicLink;
 import static mindustry.Vars.*;
 import static viola.CourierBlueprints.*;
 
-/** Synthetic configs only; no library, world buildings, processor execution or network connection. */
+/** Synthetic plans and in-memory construction packets only. */
 public final class CourierBlueprintChecks {
     private static final String route="""
         ubind @flare
@@ -112,13 +116,68 @@ public final class CourierBlueprintChecks {
             watcher.update(held,queue);assert copy.config==processor.config;
         }
     }
+    private static void hosted(){
+        var bytes=new ByteArrayOutputStream();
+        var host=new Net(null){
+            @Override public boolean active(){return true;}
+            @Override public boolean server(){return true;}
+            @Override public void send(Object packet,boolean reliable){
+                assert reliable&&packet instanceof ConstructFinishCallPacket&&bytes.size()==0;
+                ((ConstructFinishCallPacket)packet).write(new Writes(new DataOutputStream(bytes)));
+            }
+        };
+        var client=new Net(null){
+            @Override public boolean active(){return true;}
+            @Override public boolean client(){return true;}
+            @Override public void send(Object packet,boolean reliable){throw new AssertionError("client rebroadcast");}
+        };
+        var raw=config(route,dome());
+        var held=schematic(raw).tiles.map(s->new BuildPlan(s.x,s.y,0,s.block,s.config));
+        var queue=new Queue<BuildPlan>();var paste=new CourierBlueprints.Paste();
+        Core.settings.put(Courier.enabled,true);
+        for(int mode=0;mode<8;mode++){
+            net=mode==0?new Net(null):mode==1?client:host;
+            queue.clear();paste.update(held,queue);
+            var copy=held.first().copy();queue.addLast(copy);queue.addLast(held.peek().copy());
+            switch(mode){
+                case 0 -> net=host; // a solo selection cannot carry over into hosting
+                case 1,2 -> net=client;
+                case 3 -> Core.settings.put(Multiplayer.delivery,false);
+                case 4 -> player.team(Team.crux);
+                case 5 -> state.rules.bannedBlocks.add(copy.block);
+                case 6 -> copy.initialized=true;
+                case 7 -> state.rules.logicUnitControl=false;
+            }
+            paste.update(new Seq<>(),queue);
+            assert copy.config==raw&&bytes.size()==0:mode;
+            Core.settings.put(Multiplayer.delivery,true);player.team(Team.sharded);
+            state.rules.bannedBlocks.clear();state.rules.logicUnitControl=true;
+        }
+        queue.clear();net=host;paste.update(held,queue);
+        var copy=held.first().copy();queue.addLast(copy);queue.addLast(held.peek().copy());
+        paste.update(new Seq<>(),queue);
+        assert read(raw).code().equals(route)&&held.first().config==raw&&bytes.size()==0;
+        assert route.equals(CourierLogic.restore(read(copy.config).code()));
+        Core.audio=new MockAudio();indexer=new mindustry.ai.BlockIndexer();fogControl=new FogControl();
+        world.setGenerating(true);world.resize(16,16).fill();
+        Call.constructFinish(copy.tile(),copy.block,null,(byte)0,player.team(),copy.config);
+        var built=(LogicBuild)copy.build();
+        assert Arrays.equals(built.config(),(byte[])copy.config)&&bytes.size()>0;
+        net=client;world=new World();world.setGenerating(true);world.resize(16,16).fill();
+        var packet=new ConstructFinishCallPacket();
+        packet.read(new Reads(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))),bytes.size());
+        packet.handled();packet.handleClient();
+        var peer=(LogicBuild)copy.build();
+        assert peer!=built&&Arrays.equals(peer.config(),built.config())&&peer.links.first().x==6;
+        assert route.equals(CourierLogic.restore(peer.code))&&CourierProcessors.preview(peer,false)==null;
+    }
     public static void main(String[] args)throws IOException{
         headless=true;Core.app=new MockApplication();Core.settings=new MockSettings();Core.files=new MockFiles();
         mindustry.gen.Groups.init();content=new ContentLoader();state=new GameState();world=new World();
         mindustry.graphics.CacheLayer.init();content.createBaseContent();content.init();
         logicVars=new GlobalVars();logicVars.init();player=Player.create();player.team(Team.sharded);
         net=new Net(null);state.set(GameState.State.paused);state.rules.logicUnitControl=true;
-        invalid();details();paste();
-        System.out.println("Courier blueprint checks passed.");
+        invalid();details();paste();hosted();
+        System.out.println("PASS: courier blueprint checks, host-only paste and native construction replay");
     }
 }

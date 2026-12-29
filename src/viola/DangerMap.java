@@ -45,14 +45,18 @@ final class DangerMap {
     final List<Arc> arcs=new ArrayList<>();
     private final Seq<Zone> nearby=new Seq<>(Zone.class);
     private final QuadTree<Zone> tree;
-    DangerMap(List<Zone> input){
+    DangerMap(List<Zone> input){this(input,true);}
+    DangerMap(List<Zone> input,boolean gunEdges){
         zones=List.copyOf(input);
         Rect bounds=new Rect(-1,-1,2,2),box=new Rect();
         for(var z:zones){z.hitbox(box);bounds.merge(box);}
         tree=new QuadTree<>(bounds.grow(1));
         // Duplicate geometries share a boundary, but may have different targeting rules.
         var unique=new LinkedHashMap<Disk,Zone>();
-        for(var z:zones){tree.insert(z);unique.putIfAbsent(new Disk(z.team,z.x,z.y,z.radius,z.spawn),z);}
+        for(var z:zones){
+            tree.insert(z);
+            if(gunEdges||z.spawn)unique.putIfAbsent(new Disk(z.team,z.x,z.y,z.radius,z.spawn),z);
+        }
         var spans=new ArrayList<Span>();
         for(var z:unique.values())boundary(z,box,spans);
         nearby.clear();
@@ -80,6 +84,9 @@ final class DangerMap {
     }
     private void emit(Zone a,double start,double end){
         if(end-start>1e-6)arcs.add(new Arc(a,start,end));
+    }
+    void query(float x,float y,float margin,Seq<Zone> result){
+        result.clear();tree.intersect(x-margin,y-margin,2*margin,2*margin,result);
     }
     int risk(Team own,int tx,int ty,Block block){
         float x=tx*tilesize+block.offset,y=ty*tilesize+block.offset,w=block.size*tilesize;

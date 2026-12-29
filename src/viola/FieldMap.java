@@ -98,7 +98,7 @@ final class FieldMap {
     void draw(FieldState s){
         float z=Draw.z(),stroke=Lines.getStroke();Color saved=new Color(Draw.getColor());
         try{
-            Draw.z(119.8f);Draw.color(Color.black,s.shade*.01f);Fill.rect(cx,cy,ww,hh);
+            Draw.z(InfoLayer.field());Draw.color(Color.black,s.shade*.01f);Fill.rect(cx,cy,ww,hh);
             if(s.peak<=0)return;
             if(s.fill){if(upload)texture(s);Draw.color(Color.white,s.opacity*.01f);Draw.rect(region,cx,cy,ww,hh);}
             if(s.contours){Lines.stroke(.45f*step);strokes(green,s.positive);strokes(red,s.negative);}

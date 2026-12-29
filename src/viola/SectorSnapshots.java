@@ -16,9 +16,8 @@ import static viola.SnapshotIndex.*;
 final class SectorSnapshots {
     private boolean busy;
     private Sector restoring;
-    static boolean authority(boolean online,boolean server){return !online||server;}
     private boolean available(){
-        return !busy&&state.isGame()&&!state.gameOver&&!state.isEditor()&&authority(net.active(),net.server())
+        return !busy&&QuickEntry.canShow()&&!state.gameOver
             &&(state.isPaused()||net.server())&&!control.saves.isSaving()&&!disableSave;
     }
     private boolean ready(Scope scope){return available()&&scope.equals(Scope.current());}

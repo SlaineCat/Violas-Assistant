@@ -36,7 +36,16 @@ public final class CourierChecks {
     static void fleet(){
         assert !Core.settings.getBool(Courier.enabled,false);
         assert CourierFleet.limit(UnitTypes.flare,24,false)==24;
-        assert CourierFleet.limit(UnitTypes.poly,6,false)==0&&CourierFleet.limit(UnitTypes.poly,24,false)==2;
+        assert CourierFleet.limit(UnitTypes.poly,6,false)==0&&CourierFleet.limit(UnitTypes.poly,24,false)==6;
+        CourierSettings.defaults();assert Core.settings.getInt("va-courier-stock")==2000;
+        assert CourierFleet.limit(UnitTypes.mega,24,false)==6;
+        Core.settings.put("va-courier-reserve",10);
+        for(var type:new UnitType[]{UnitTypes.poly,UnitTypes.mega}){
+            Core.settings.put("va-courier-"+type.name,24);
+            assert CourierFleet.limit(type,24,false)==14&&CourierFleet.limit(type,10,false)==0;
+            assert CourierFleet.limit(type,48,false)==24&&CourierFleet.limit(type,48,true)==0;
+        }
+        CourierSettings.defaults();
         assert CourierFleet.limit(UnitTypes.mega,24,true)==0;
         assert CourierFleet.limit(UnitTypes.antumbra,24,false)==0&&CourierFleet.limit(UnitTypes.eclipse,24,false)==0;
         var u=new Flyer(UnitTypes.flare);assert CourierFleet.idle(u,us);
@@ -96,7 +105,10 @@ public final class CourierChecks {
         assert additional:"a single aircraft cannot cover unlimited concurrent demand";
         assert !dispatch(new Need(other.key(),9,1,500,core,3800),List.of(),0,new HashMap<>()):"wait to consolidate";
         var partial=route(flyer,first,List.of(first,near),3,new HashSet<>());assert partial.load==3;
-        var item=Items.phaseFabric;core.items.set(item,12);Core.settings.put("va-courier-stock",8);
+        var item=Items.phaseFabric;core.items.set(item,2000);assert Courier.pickup(flyer,core,item,10)==0;
+        Core.settings.put("va-courier-stock",10000);core.items.set(item,10000);
+        assert Courier.pickup(flyer,core,item,10)==0;
+        core.items.set(item,12);Core.settings.put("va-courier-stock",8);
         assert Courier.pickup(flyer,core,item,10)==4&&core.items.get(item)==8&&flyer.stack.amount==4;
         assert Courier.deliver(flyer,b,item,4)==0:"not in transfer range";
         flyer.set(b);b.items.set(item,9);assert Courier.deliver(flyer,b,item,4)==1&&flyer.stack.amount==3&&b.items.get(item)==10;
@@ -105,7 +117,7 @@ public final class CourierChecks {
         assert Courier.deliver(flyer,core,item,3)==0&&flyer.stack.amount==3:"never incinerate returns";
         ((CoreBuild)core).storageCapacity=100;
         assert Courier.deliver(flyer,core,item,3)==3&&core.items.get(item)==11;
-        b.items.clear();core.items.clear();Core.settings.remove("va-courier-stock");
+        b.items.clear();core.items.clear();Core.settings.put("va-courier-stock",0);
     }
     static void simulate(Building core,Building a,Building b){
         var proc=(LogicBuild)block(Blocks.microProcessor,51);
@@ -144,7 +156,7 @@ public final class CourierChecks {
         assert c.status().contains("无可派单位")&&c.status().contains("最近耗尽"):c.status();
         a.efficiency=0;a.power.status=0;Core.settings.put("va-courier-stock",20);
         c.tick(true,2250);assert c.status().contains("客户无电")&&c.status().contains("库存不足"):c.status();
-        a.efficiency=a.power.status=1;Core.settings.remove("va-courier-stock");
+        a.efficiency=a.power.status=1;Core.settings.put("va-courier-stock",0);
         state.tick=2500;c.tick(false,state.tick);assert c.active()==1;
         state.tick++;c.tick(false,state.tick);assert poly.stack.amount==20:"large carrier consolidates";
         state.tick++;c.tick(true,state.tick);assert c.active()==0&&poly.stack.amount==20;
@@ -308,13 +320,19 @@ public final class CourierChecks {
         var c=new Courier();c.tick(false,0);assert !c.owned(first):"do not automatically claim old cargo";
         assert CourierCargo.oldRoute(first,us)&&c.adopt(first,true)&&first.flag==37030;
         byte[] original=snapshot(c);assert original.length>8;var bad=original.clone();bad[6]^=1;
+        assert Arrays.equals(original,snapshot(restore(original))):"quick resave before first simulation tick";
         var damaged=restore(bad);damaged.tick(false,0);assert !damaged.owned(first):"ignore damaged manifest";
+        // Invalid replays must not run other valid orders against the shared fixture.
+        var savedUnits=units.copy();units.clear();units.add(first);
         first.id++;var changed=restore(original);changed.tick(false,0);assert !changed.owned(first);first.id--;
         first.x+=40;changed=restore(original);changed.tick(false,0);assert !changed.owned(first);first.x-=40;
+        units.clear();units.addAll(savedUnits);
         c=restore(original);c.tick(false,0);assert c.owned(first)&&first.stack.amount==7&&first.flag==37030;
         int empty=0,cycles=0;
         for(int tick=1;tick<=19500;tick++){
-            if(tick==10317)c=restore(snapshot(c));
+            if(tick==10317||tick==12888||tick==14715||tick==17601){
+                var saved=snapshot(c);units.reverse();c=restore(saved);
+            }
             us.data().tree().clear();for(var unit:units)us.data().tree().insert(unit);
             for(var b:sites){
                 var dome=(mindustry.world.blocks.defense.OverdriveProjector.OverdriveBuild)b;
@@ -348,6 +366,80 @@ public final class CourierChecks {
         Core.settings.remove("va-courier-poly");CourierCargo.clear();
         System.out.println("PASS: high-load paired runs, flagged cargo, corrupt and stale manifests, mid-flight reload, conservation");
     }
+    private static byte[] legacy(int version,Unit u,Building target)throws java.io.IOException{
+        var bytes=new java.io.ByteArrayOutputStream();var out=new java.io.DataOutputStream(bytes);
+        out.writeInt(version);out.writeByte(us.id);out.writeInt(u.id);out.writeByte(1);out.writeByte(2);
+        out.writeInt(u.stack.amount);out.writeFloat(u.x);out.writeFloat(u.y);out.writeDouble(u.flag);
+        if(version==2){out.writeInt(target.pos());out.writeBoolean(true);}
+        var crc=new java.util.zip.CRC32();crc.update(bytes.toByteArray());out.writeInt((int)crc.getValue());return bytes.toByteArray();
+    }
+    private static void orders()throws java.io.IOException{
+        state=new GameState();state.set(GameState.State.playing);world=new World();world.resize(180,70).fill();
+        var core=(CoreBuild)block(Blocks.coreShard,10);us.cores().add(core);core.storageCapacity=4000;
+        var a=block(Blocks.overdriveProjector,72);var b=block(Blocks.overdriveProjector,76);
+        var p=(LogicBuild)block(Blocks.microProcessor,74);p.updateCode(CourierLogic.mark(""));
+        p.links.add(new LogicLink(72,10,"projector1",true));p.links.add(new LogicLink(76,10,"projector2",true));
+        var u=new Flyer(UnitTypes.flare);u.set(350,80);us.data().units.add(u);us.data().updateCount(u.type,1);
+        core.items.set(Items.phaseFabric,100);var c=new Courier();c.tick(false,10);
+        var t=c.manifest(u);assert t!=null&&!t.picked&&t.stops.size()==2&&!t.line;
+        var stops=List.copyOf(t.stops);t.ready=77;
+        var pending=snapshot(c);var copy=restore(pending);copy.tick(false,1000);var again=copy.manifest(u);
+        assert again!=null&&!again.picked&&again.item==Items.phaseFabric&&List.copyOf(again.stops).equals(stops);
+        assert again.ready==1067&&core.items.get(Items.phaseFabric)==100:"relative cooldown and no double pickup";
+        u.set(core);copy.tick(false,1068);assert u.stack.amount==10;
+        var loaded=snapshot(copy);var resumed=restore(loaded);resumed.tick(false,2);again=resumed.manifest(u);
+        assert again!=null&&again.picked&&List.copyOf(again.stops).equals(stops)&&again.ready==92;
+        assert u.stack.amount+core.items.get(Items.phaseFabric)==100;
+        for(int version:new int[]{1,2}){
+            var older=restore(legacy(version,u,b));older.tick(false,2);
+            assert older.owned(u)&&older.manifest(u).picked&&u.stack.amount==10;
+            if(version==2)assert older.manifest(u).stops.peek().key().target()==b;
+        }
+        u.command().commandPosition(new arc.math.geom.Vec2(100,200));resumed=restore(loaded);resumed.tick(false,3);
+        assert resumed.manifest(u)==null&&u.command().hasCommand():"do not take over active commands";
+        u.command().clearCommands();p.links.first().valid=false;resumed=restore(loaded);resumed.tick(false,4);
+        assert resumed.manifest(u).stops.size()==1&&resumed.manifest(u).stops.peek().key().target()==b;
+        assert a.items.total()==0&&b.items.total()==0;
+        System.out.println("PASS: exact empty and loaded multi-stop orders, cooldown, command and link changes");
+    }
+    private static void standby(){
+        state=new GameState();state.set(GameState.State.playing);world=new World();world.resize(330,160).fill();
+        var core=(CoreBuild)block(Blocks.coreShard,310,80);us.cores().add(core);core.storageCapacity=20000;
+        core.items.set(Items.silicon,15000);core.items.set(Items.phaseFabric,15000);
+        Core.settings.put("va-courier-stock",10000);
+        for(int i=0;i<12;i++){
+            int x=35+20*(i%4),y=35+40*(i/4);
+            var proc=(LogicBuild)block(Blocks.microProcessor,x+3,y);proc.updateCode(CourierLogic.mark(""));
+            var dome=block(Blocks.overdriveDome,x,y);proc.links.add(new LogicLink(x,y,"dome1",true));
+            dome.items.set(Items.silicon,10);dome.items.set(Items.phaseFabric,10);
+        }
+        for(int i=0;i<16;i++){
+            var type=i<12?UnitTypes.flare:UnitTypes.poly;
+            var u=new Flyer(type);u.id=500+i;u.set(core);u.command().command(UnitCommand.moveCommand);
+            us.data().units.add(u);us.data().updateCount(type,1);
+        }
+        us.data().updateCount(UnitTypes.poly,16);var c=new Courier();c.tick(false,0);
+        var primary=us.data().units.get(12);assert c.lines.owns(primary);
+        var earlier=new Flyer(UnitTypes.poly);earlier.id=1;earlier.set(core);earlier.command().command(UnitCommand.moveCommand);
+        us.data().units.insert(0,earlier);us.data().updateCount(earlier.type,1);
+        var before=new IdentityHashMap<Unit,mindustry.type.Item>();
+        for(var u:us.data().units)if(c.lines.owns(u))before.put(u,c.lines.item(u));
+        c.tick(false,1);
+        var roster=new ArrayList<Unit>(before.keySet());var kept=new ArrayList<Unit>(roster);
+        kept.remove(2);kept.add(0,earlier);CourierLines.keepSlots(kept,roster);
+        for(int j=0;j<roster.size();j++)assert kept.get(j)==(j==2?earlier:roster.get(j));
+        var group=new java.util.HashSet<Building>();for(var b:us.data().getBuildings(Blocks.overdriveDome))group.add(b);
+        c.lines.plan(us,group,Map.of(),c.recovery,false);
+        for(var u:before.keySet())assert before.get(u)==c.lines.item(u):"new candidate reassigned existing route";
+        var item=c.lines.item(primary);var target=us.data().getBuildings(Blocks.overdriveDome).find(b->c.lines.covers(new Key(b,item)));
+        assert target!=null;target.items.set(item,2);primary.x=12;primary.y=10;
+        c.tick(false,15);
+        int extra=0;
+        for(var u:us.data().units){var trip=c.manifest(u);if(trip!=null&&!trip.line&&trip.item==item&&trip.stops.peek().key().target()==target)extra++;}
+        assert extra==1:"one spare for a late fixed route: "+extra;
+        core.items.set(item,10000);c.tick(false,16);assert core.items.get(item)==10000:"reserve at pickup";
+        System.out.println("PASS: reserve-first limits and independent emergency run for fixed line");
+    }
     public static void main(String[] args)throws Exception{
         headless=true;Core.app=new MockApplication();Core.settings=new MockSettings();Core.files=new MockFiles();
         mindustry.gen.Groups.init();content=new ContentLoader();state=new GameState();world=new World();net=new Net(null);
@@ -359,7 +451,7 @@ public final class CourierChecks {
         for(boolean traffic:new boolean[]{false,true})for(boolean sync:new boolean[]{false,true}){
             sustained(true,24,sync,traffic);sustained(false,24,sync,traffic);
         }
-        relay();retirement();loadedNetwork();
+        relay();retirement();loadedNetwork();orders();standby();
         System.out.println("PASS: courier fleet, rates, routes, native inventory, cooldown, player priority and offline guard");
     }
 }

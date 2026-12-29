@@ -29,10 +29,8 @@ final class QuickEntry{
         ui.load.buttons.button(Lang.t("快照…","Snapshots\u2026"),library).margin(10).visible(()->state.isMenu());
     }
 
-    private static boolean canShow(){return allowed(state.isGame(),state.isEditor(),net.active(),net.server());}
-    static boolean allowed(boolean game,boolean editor,boolean online,boolean server){
-        return game&&!editor&&(!online||server);
-    }
+    static boolean canShow(){return allowed(state.isGame(),state.isEditor(),Multiplayer.authority());}
+    static boolean allowed(boolean game,boolean editor,boolean authority){return game&&!editor&&authority;}
 
     // Keep the original colspan and width. X may add a save/load row and a join button beside quit.
     static Table splitHost(Table menu,Boolf<Element> isHost){

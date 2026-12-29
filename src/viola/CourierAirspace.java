@@ -11,7 +11,7 @@ import mindustry.world.blocks.defense.turrets.*;
 import mindustry.world.blocks.defense.turrets.BaseTurret.BaseTurretBuild;
 import static mindustry.Vars.*;
 
-/** One per single-player dispatcher. Only steer()'s own courier receives movement input. */
+/** One per dispatcher. Only steer()'s own courier receives movement input. */
 final class CourierAirspace {
     private static final class Flight {
         final ArrayList<Vec2> path=new ArrayList<>();
@@ -24,11 +24,13 @@ final class CourierAirspace {
     private final Vec2 aim=new Vec2(),yieldPoint=new Vec2();
     private Team own;
     private CourierPath space;
-    private double now,scan,cleanup;
+    private double now,scan,cleanup,traffic;
+    private Set<Unit> couriers=Collections.emptySet();
+    void couriers(Set<Unit> units){couriers=units;}
     private int buildings,budget;
 
     void clear(){
-        own=null;space=null;flights.clear();neighbors.clear();guns.clear();buildings=-1;scan=cleanup=0;
+        own=null;space=null;flights.clear();neighbors.clear();guns.clear();buildings=-1;scan=cleanup=traffic=0;
     }
     void update(Team team,double tick){
         if(team==null||state==null||state.rules==null||world==null){clear();return;}
@@ -54,10 +56,16 @@ final class CourierAirspace {
             if(b.block instanceof Turret t&&t.targetAir||b.block instanceof TractorBeamTurret beam&&beam.targetAir)
                 space.add(b.x,b.y,b.range());
         }
+        boolean refresh=now>=traffic;
+        if(refresh){space.crowds.reset();traffic=now+6;}
         if(Groups.unit==null)return;
         for(int i=0;i<Groups.unit.size();i++){
             Unit u=Groups.unit.index(i);
-            if(u.team==own||u.team==Team.derelict||u.dead||state.rules.fog&&u.inFogTo(own))continue;
+            if(u.team==own){
+                if(refresh&&!couriers.contains(u))space.crowds.add(u);
+                continue;
+            }
+            if(u.team==Team.derelict||u.dead||state.rules.fog&&u.inFogTo(own))continue;
             if(!u.type.canAttack||!u.type.targetAir)continue;
             float range=0;
             for(int j=0;j<u.type.weapons.size;j++){
@@ -67,6 +75,7 @@ final class CourierAirspace {
             }
             if(range>0)space.add(u.x,u.y,Math.max(range,u.range()));
         }
+        if(refresh)space.crowds.finish();
     }
 
     private float margin(Unit u){return u.hitSize*.5f+4+u.speed()*.5f/Math.max(.03f,u.type.accel);}
@@ -88,7 +97,8 @@ final class CourierAirspace {
             return false;
         }
         Position target=destination;
-        if(space.inside(gx,gy)&&space.clear(x,y,gx,gy,pad)){
+        space.crowds.endpoints(x,y,gx,gy,pad);
+        if(space.inside(gx,gy)&&space.passable(x,y,gx,gy,pad)){
             flights.remove(u);
         }else{
             var f=flights.computeIfAbsent(u,key->new Flight());f.last=now;
@@ -110,11 +120,11 @@ final class CourierAirspace {
             int last=path.size()-1;
             while(last>0){
                 var next=path.get(last-1);
-                if(!space.clear(u.x,u.y,next.x,next.y,pad))break;
+                if(!space.passable(u.x,u.y,next.x,next.y,pad))break;
                 path.remove(last--);
             }
             var p=path.get(last);
-            if(!u.within(p,4)&&space.clear(u.x,u.y,p.x,p.y,pad))return true;
+            if(!u.within(p,4)&&space.passable(u.x,u.y,p.x,p.y,pad))return true;
             path.clear();
         }
         if(now<f.retry||budget<2048)return false;
@@ -123,7 +133,7 @@ final class CourierAirspace {
         // Pull the string once, then check the next shortcut and the active leg against live disks each tick.
         for(int i=0;i<path.size()-1;i++){
             var p=path.get(i);
-            if(space.clear(u.x,u.y,p.x,p.y,pad)){path.subList(i+1,path.size()).clear();break;}
+            if(space.passable(u.x,u.y,p.x,p.y,pad)){path.subList(i+1,path.size()).clear();break;}
         }
         return true;
     }
@@ -157,7 +167,7 @@ final class CourierAirspace {
         float ahead=Math.max(12,speed*Math.min(look,first+3)),lateral=Math.max(12,speed*5);
         for(int i=0;i<2;i++,side=-side){
             yieldPoint.set(x+dx*ahead-dy*side*lateral,y+dy*ahead+dx*side*lateral);
-            if(space.inside(yieldPoint.x,yieldPoint.y)&&space.clear(x,y,yieldPoint.x,yieldPoint.y,pad))return yieldPoint;
+            if(space.inside(yieldPoint.x,yieldPoint.y)&&space.passable(x,y,yieldPoint.x,yieldPoint.y,pad))return yieldPoint;
         }
         return target;
     }

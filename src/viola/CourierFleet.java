@@ -16,12 +16,25 @@ final class CourierFleet {
         if(t==UnitTypes.flare)return Core.settings.getBool("va-courier-flare",true)?total:0;
         if(t==UnitTypes.zenith)return Core.settings.getBool("va-courier-zenith",false)?total:0;
         if(!support(t)||building)return 0;
-        int cap=Core.settings.getInt(t==UnitTypes.poly?"va-courier-poly":"va-courier-mega",2);
-        return Math.max(0,Math.min(cap,Math.min(total/4,total-Core.settings.getInt("va-courier-reserve",6))));
+        int cap=Core.settings.getInt(t==UnitTypes.poly?"va-courier-poly":"va-courier-mega",CourierSettings.defaultCap);
+        return Math.max(0,Math.min(cap,Math.min(CourierSettings.maxCap,total-Math.max(0,Core.settings.getInt("va-courier-reserve",6)))));
     }
     static boolean building(){
-        var u=player.unit();var in=control.input;
-        return u!=null&&u.activelyBuilding()||in.block!=null||!in.linePlans.isEmpty()||!in.selectPlans.isEmpty()||in.isBreaking();
+        var u=player.unit();var in=control==null?null:control.input;
+        if(u!=null&&u.activelyBuilding()||in!=null&&(in.block!=null||!in.linePlans.isEmpty()||!in.selectPlans.isEmpty()||in.isBreaking()))return true;
+        if(!net.active())return false;
+        for(var p:mindustry.gen.Groups.player){
+            if(p.team()!=player.team())continue;
+            var builder=p.unit();
+            if(builder!=null&&!builder.plans().isEmpty()||p.previewPlansCurrent!=null&&p.previewPlansCurrent.any())return true;
+        }
+        return false;
+    }
+    static boolean piloted(Unit u){
+        if(u==player.unit()||u.controller() instanceof Player)return true;
+        // During a unit switch the player's reference and the controller can change separately.
+        if(net.active())for(var p:mindustry.gen.Groups.player)if(p.unit()==u)return true;
+        return false;
     }
     static boolean movable(Unit u,Team team){
         return (u.flag==0||CourierCargo.permitted(u))&&movement(u,team);
@@ -29,7 +42,7 @@ final class CourierFleet {
     static boolean movement(Unit u,Team team){
         if(u.team!=team||!u.isValid()||!u.type.logicControllable||u.spawnedByCore||!u.isFlying()
             ||u.mineTile!=null||!u.plans().isEmpty()||u instanceof Payloadc p&&p.hasPayload()||!u.shouldUpdateController())return false;
-        return u.controller() instanceof CommandAI ai&&ai.getClass()==CommandAI.class
+        return u.controller() instanceof CommandAI ai&&ai.getClass()==CommandAI.class&&!piloted(u)
             &&ai.currentCommand()==UnitCommand.moveCommand&&ai.targetBuild==null&&ai.stances.isEmpty();
     }
     static boolean idle(Unit u,Team team){

@@ -3,11 +3,18 @@ package viola;
 import arc.Core;
 import arc.mock.*;
 import arc.struct.Seq;
+import arc.util.io.*;
+import java.io.*;
+import java.util.Arrays;
+import mindustry.ai.types.LogicAI;
 import mindustry.content.Blocks;
+import mindustry.content.UnitTypes;
 import mindustry.core.*;
 import mindustry.game.Team;
 import mindustry.gen.*;
 import mindustry.logic.*;
+import mindustry.net.Administration.ActionType;
+import mindustry.net.Net;
 import mindustry.world.Block;
 import mindustry.world.blocks.logic.LogicBlock.*;
 import static mindustry.Vars.*;
@@ -41,6 +48,160 @@ public final class CourierProcessorChecks {
         if(b.power!=null)b.power.status=1;
         b.team.data().getBuildings(block).add(b);
         return b;
+    }
+    private static final class Host extends Net {
+        TileConfigCallPacket sent;
+        int checks,events;
+        boolean allow;
+        Host(){super(null);}
+        @Override public boolean active(){return true;}
+        @Override public boolean server(){return true;}
+        @Override public void send(Object packet,boolean reliable){
+            assert reliable&&sent==null&&packet instanceof TileConfigCallPacket;
+            sent=(TileConfigCallPacket)packet;
+            assert sent.player==player&&events==1;
+        }
+        // Decode against a separate processor at the same tile, using just the stock client handler.
+        void replay(LogicBuild p,LogicBuild peer,boolean link){
+            assert checks==1&&events==1&&sent.build==p;
+            assert link?sent.value instanceof Integer:Arrays.equals((byte[])sent.value,p.config());
+            var bytes=new ByteArrayOutputStream();
+            sent.write(new Writes(new DataOutputStream(bytes)));
+            net=new Net(null){
+                @Override public boolean active(){return true;}
+                @Override public boolean client(){return true;}
+                @Override public void send(Object packet,boolean reliable){throw new AssertionError("client rebroadcast");}
+            };
+            p.tile.build=peer;
+            try{
+                var received=new TileConfigCallPacket();
+                received.read(new Reads(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()))),bytes.size());
+                received.handled();
+                assert received.build==peer&&received.player==player;
+                received.handleClient();
+                assert Arrays.equals(peer.config(),p.config())&&peer.executor.links.length==p.executor.links.length;
+                var targets=new Seq<Building>();CourierProcessors.targets(player.team(),targets);
+                assert targets.isEmpty()&&CourierProcessors.preview(peer,false)==null;
+            }finally{
+                net=this;p.tile.build=p;sent=null;checks=events=0;
+            }
+        }
+    }
+    private static void hosted(){
+        state.rules.sector=mindustry.content.Planets.serpulo.sectors.first();
+        var launch=(LogicBuild)add(Blocks.microProcessor,70);
+        assert LaunchProcessor.preview(launch).apply()&&LaunchProcessor.active(launch);
+        var launchRestore=LaunchProcessor.preview(launch);
+        var p=(LogicBuild)add(Blocks.logicProcessor,55);
+        var dome=add(Blocks.overdriveDome,60);
+        var speed=add(Blocks.overdriveProjector,51);
+        p.links.add(new LogicLink(60,10,"dome1",true));
+        p.links.add(new LogicLink(56,10,"sorter1",false));
+        p.updateCode(route);
+        var peer=(LogicBuild)p.block.newBuilding().create(p.block,p.team);
+        peer.tile=p.tile;peer.set(p);peer.readCompressed(p.config(),true);
+        var solo=CourierProcessors.preview(p,true);
+        Core.settings.put(Multiplayer.delivery,true);
+        var host=new Host();net=host;netServer=new NetServer();mindustry.gen.Groups.sync.add(player);
+        CourierProcessors.install(new Courier());
+        var guest=Player.create();guest.team(p.team);guest.name=player.name;
+        var replies=new Seq<TileConfigCallPacket>();
+        guest.con=new mindustry.net.NetConnection("peer"){
+            @Override public void send(Object o,boolean reliable){
+                assert reliable;replies.add((TileConfigCallPacket)o);
+            }
+            @Override public void close(){}
+        };
+        guest.con.player=guest;
+        byte[] marked=mindustry.world.blocks.logic.LogicBlock.compress(CourierLogic.mark(route),p.relativeConnections());
+        assert netServer.admins.allowAction(guest,ActionType.placeBlock,p.tile,a->{a.block=p.block;a.config=p.config();});
+        assert !netServer.admins.allowAction(guest,ActionType.placeBlock,p.tile,a->{a.block=p.block;a.config=marked;});
+        assert !netServer.admins.allowAction(guest,ActionType.configure,p.tile,a->a.config=marked);
+        assert netServer.admins.allowAction(guest,ActionType.configure,p.tile,a->a.config=speed.pos());
+        Core.settings.put(Multiplayer.delivery,false);
+        assert !netServer.admins.allowAction(guest,ActionType.placeBlock,p.tile,a->{a.block=p.block;a.config=marked;});
+        guest.team(Team.crux);
+        assert netServer.admins.allowAction(guest,ActionType.placeBlock,p.tile,a->{a.block=p.block;a.config=marked;});
+        guest.team(p.team);Core.settings.put(Multiplayer.delivery,true);
+        var ai=new LogicAI();
+        var carrier=new UnitEntity(){@Override public boolean isAdded(){return true;}};
+        carrier.set(UnitTypes.flare,ai);carrier.team=p.team;carrier.health=100;
+        ai.controller=p;p.team.data().units.add(carrier);
+        assert CourierDepot.claims(p).size()==1;
+        netServer.admins.addActionFilter(a->{
+            if(a.player==guest)return true;
+            assert a.type==ActionType.configure&&a.tile==p.tile&&a.player==player;
+            assert a.config instanceof byte[]||a.config instanceof Integer;
+            host.checks++;return host.allow;
+        });
+        arc.Events.on(mindustry.game.EventType.ConfigEvent.class,e->{
+            if(e.tile==p&&e.player!=guest){assert e.player==player;host.events++;}
+        });
+        assert !LaunchPlan.local()&&!LaunchProcessor.active(launch)&&!launchRestore.apply();
+        assert LaunchProcessor.preview(p)==null&&CourierProcessors.preview(launch,false)==null;
+        assert !solo.apply();
+        var migrate=CourierProcessors.preview(p,true);assert migrate!=null;
+        net=new Net(null){
+            @Override public boolean active(){return true;}
+            @Override public boolean server(){return true;}
+            @Override public boolean client(){return true;}
+        };
+        assert !migrate.apply()&&CourierProcessors.preview(p,false)==null;
+        net=host;
+        Core.settings.put(Multiplayer.delivery,false);assert !migrate.apply();Core.settings.put(Multiplayer.delivery,true);
+        state.rules.logicUnitControl=false;assert !migrate.apply();state.rules.logicUnitControl=true;
+        player.team(Team.crux);assert !migrate.apply();player.team(Team.sharded);
+        dome.team=Team.crux;assert !migrate.apply();dome.team=Team.sharded;
+        p.links.add(new LogicLink(60,10,"dome2",true));assert CourierProcessors.preview(p,false)==null;p.links.pop();
+        p.links.first().name="other1";assert CourierProcessors.preview(p,false)==null;p.links.first().name="dome1";
+        assert host.checks==0&&!migrate.apply();
+        assert host.checks==1&&host.events==0&&host.sent==null&&p.code.equals(route)&&ai.controlTimer>0;
+        host.checks=0;host.allow=true;
+        assert migrate.apply()&&!migrate.apply()&&ai.controlTimer==0;
+        assert route.equals(CourierLogic.restore(p.code))&&p.links.size==2&&!p.links.peek().valid;
+        host.replay(p,peer,false);
+        // The client's optimistic link toggle arrives after the host enrolled the processor.
+        var request=new TileConfigCallPacket();request.build=p;request.value=speed.pos();
+        try{request.handleServer(guest.con);throw new AssertionError("remote delivery edit accepted");}
+        catch(mindustry.net.ValidateException denied){assert denied.player==guest;}
+        assert replies.size==1&&replies.first().build==p&&Arrays.equals((byte[])replies.first().value,p.config());
+        assert p.links.size==2&&host.events==0&&host.sent==null;
+        assert !netServer.admins.allowAction(guest,ActionType.configure,p.tile,a->a.config=marked);
+        var restore=CourierProcessors.preview(p,false);
+        host.allow=false;assert !restore.apply()&&p.code.equals(restore.before());
+        assert host.checks==1&&host.events==0&&host.sent==null;
+        host.allow=true;host.checks=0;
+        p.onConfigureBuildTapped(speed);host.replay(p,peer,true);
+        assert !restore.apply();
+        var targets=new Seq<Building>();CourierProcessors.targets(p.team,targets);
+        assert targets.contains(dome,true)&&targets.contains(speed,true);
+        p.onConfigureBuildTapped(dome);host.replay(p,peer,true);
+        targets.clear();CourierProcessors.targets(p.team,targets);
+        assert !targets.contains(dome,true)&&targets.contains(speed,true);
+        assert CourierProcessors.preview(p,false).apply()&&p.code.equals(route)&&p.links.peek().x==51;
+        host.replay(p,peer,false);
+        assert CourierProcessors.preview(p,false).apply()&&CourierLogic.marked(p.code);
+        host.replay(p,peer,false);
+        var bad=CourierLogic.mark("print \"unterminated");
+        p.updateCode(bad);
+        assert !CourierProcessors.preview(p,false).apply()&&bad.equals(p.code);
+        assert host.checks==0&&host.events==0&&host.sent==null;
+        // An empty processor can opt in before its first native link, then restore to empty.
+        p.links.clear();p.updateCode("");peer.links.clear();peer.updateCode("");
+        assert CourierProcessors.preview(p,false).apply()&&CourierLogic.marked(p.code);
+        host.replay(p,peer,false);
+        p.onConfigureBuildTapped(dome);host.replay(p,peer,true);
+        assert CourierProcessors.preview(p,false).apply()&&p.code.isEmpty()&&p.links.first().x==60;
+        host.replay(p,peer,false);
+        mindustry.input.InputHandler.tileConfig(guest,p,speed.pos());
+        assert p.links.size==2&&replies.size==2&&Arrays.equals((byte[])replies.peek().value,p.config());
+        peer.readCompressed((byte[])replies.peek().value,true);
+        assert Arrays.equals(peer.config(),p.config()):"link edit crossed the host's restore";
+        var ordinary=mindustry.world.blocks.logic.LogicBlock.compress(route,p.relativeConnections());
+        mindustry.input.InputHandler.tileConfig(guest,p,ordinary);
+        assert p.code.equals(route)&&replies.size==3&&Arrays.equals((byte[])replies.peek().value,p.config());
+        peer.readCompressed((byte[])replies.peek().value,true);
+        assert Arrays.equals(peer.config(),p.config()):"full program edit crossed the host's restore";
     }
     public static void main(String[] args){
         headless=true;Core.app=new MockApplication();Core.settings=new MockSettings();Core.files=new MockFiles();
@@ -157,6 +318,7 @@ public final class CourierProcessorChecks {
         }
         assert CourierLogic.mark("#"+"界".repeat(40000))==null;
         assert CourierLogic.mark("\ud801")==null;
-        System.out.println("PASS: courier grammar, ownership, stale preview, links, marker, native config and restore");
+        hosted();
+        System.out.println("PASS: courier grammar, ownership, host permissions, migration, native config and link replay");
     }
 }

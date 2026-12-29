@@ -13,6 +13,7 @@ import mindustry.content.Blocks;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.EventType.*;
 import mindustry.game.Schematic;
+import mindustry.game.Team;
 import mindustry.ui.dialogs.SchematicsDialog.*;
 import mindustry.world.Block;
 import mindustry.world.blocks.logic.LogicBlock;
@@ -80,7 +81,7 @@ final class CourierBlueprints {
         for(var tile:tiles){
             if(!(tile.block instanceof LogicBlock logic)||logic.privileged||!(tile.config instanceof byte[]))continue;
             if(logic!=Blocks.microProcessor&&logic!=Blocks.logicProcessor&&logic!=Blocks.hyperProcessor)continue;
-            if(sources!=null&&!sources.contains(tile.config))continue;
+            if(sources!=null&&(!sources.contains(tile.config)||!logic.configurable||state.rules.isBanned(logic)))continue;
             if(--processors<0||budget<=0)break;
             var data=read(tile.config);
             if(data==null)continue;
@@ -93,6 +94,7 @@ final class CourierBlueprints {
             byte[] replacement=LogicBlock.compress(marked,data.links);
             if(replacement.length>maxCompressed)continue;
             replaceable=true;
+            // Native beginPlace / constructFinish carry this configuration to every peer.
             if(tile.plan!=null)tile.plan.config=replacement;
         }
         return new Status(used,replaceable);
@@ -127,23 +129,25 @@ final class CourierBlueprints {
     // each placeable plan, sharing its config. Observe that one input interval before the next world tick.
     static final class Paste {
         private Queue<BuildPlan> queue;
+        private Team team;
+        private boolean hosted;
         private final Set<BuildPlan> previous=Collections.newSetFromMap(new IdentityHashMap<>());
         private final Set<Object> sources=Collections.newSetFromMap(new IdentityHashMap<>());
-        private final Seq<BuildPlan> held=new Seq<>();
-        void clear(){queue=null;previous.clear();sources.clear();held.clear();}
+        private final Set<BuildPlan> held=Collections.newSetFromMap(new IdentityHashMap<>());
+        void clear(){queue=null;team=null;previous.clear();sources.clear();held.clear();}
         void update(Seq<BuildPlan> selection,Queue<BuildPlan> plans){
             if(selection==null||plans==null||!Courier.local()||!Core.settings.getBool(Courier.enabled,false)){
                 clear();return;
             }
-            if(queue==plans&&!held.isEmpty()){
+            if(queue==plans&&team==player.team()&&hosted==net.active()&&!held.isEmpty()){
                 for(var p:held)sources.add(p.config); // flipped or rotated since the last update
                 var added=new ArrayList<Tile>();
                 boolean candidate=false;
                 for(int i=0;i<plans.size;i++){
                     var p=plans.get(i);
-                    if(previous.contains(p)||p.breaking||p.initialized)continue;
+                    if(previous.contains(p)||p.breaking||p.initialized||held.contains(p))continue;
                     added.add(new Tile(p.x,p.y,p.block,p.config,p));
-                    if(p.block instanceof LogicBlock&&sources.contains(p.config)&&!held.contains(p,true))candidate=true;
+                    if(p.block instanceof LogicBlock&&sources.contains(p.config))candidate=true;
                 }
                 if(candidate)scan(added,sources);
             }
@@ -152,7 +156,7 @@ final class CourierBlueprints {
                 held.add(p);sources.add(p.config);
             }
             if(held.isEmpty())return;
-            queue=plans;
+            queue=plans;team=player.team();hosted=net.active();
             for(int i=0;i<plans.size;i++)previous.add(plans.get(i));
         }
     }
@@ -171,10 +175,10 @@ final class CourierBlueprints {
         info.cont.row();
         if(result.used)info.cont.add(Brief.text(t("已使用 Viola 外卖","Uses Viola delivery"),
             t("蓝图中已有处理器使用 Viola 外卖。","This schematic already uses Viola delivery."))).color(mindustry.graphics.Pal.accent).row();
-        if(result.replaceable)info.cont.add(Brief.text(t("单人启用 Viola 外卖后，粘贴将替换纯运输逻辑并备份。",
-            "With Viola delivery enabled in single-player, pasting replaces and backs up delivery-only logic."),
-            t("在允许逻辑控制单位的单人地图启用 Viola 外卖后，粘贴将替换纯运输逻辑。原代码备份在新处理器中，蓝图不变。",
-            "Enable Viola delivery on a single-player map with logic unit control. Pasting replaces delivery-only logic and backs it up in the new processors, keeping the schematic unchanged.")))
+        if(result.replaceable)info.cont.add(Brief.text(t("单人玩家或房主启用 Viola 外卖后，粘贴将替换纯运输逻辑并备份。",
+            "With Viola delivery enabled, solo players and hosts replace and back up delivery-only logic on paste."),
+            t("地图允许逻辑控制单位且已启用 Viola 外卖时，粘贴将替换纯运输逻辑。联机仅限允许联机配送的房主。原代码备份在新处理器中，蓝图不变。",
+            "With logic unit control and Viola delivery enabled, pasting replaces delivery-only logic. In multiplayer, only hosts who allow multiplayer deliveries can do this. New processors keep the original code as a backup. The schematic stays unchanged.")))
             .color(mindustry.graphics.Pal.accent).wrap().growX().pad(6).row();
     }
 

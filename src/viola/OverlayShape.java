@@ -28,7 +28,31 @@ final class OverlayShape {
         return true;
     }
 
+    // Warning groups have no inter-island links. A translated blueprint can reuse its
+    // traced edges, rounded corners and fill runs when every relative footprint matches.
+    boolean moveWarning(List<Flow.Site> next,boolean rounded){
+        if(round!=rounded||sites.length!=next.size()*2||next.isEmpty()||links.size!=0)return false;
+        int x=next.get(0).x-Point2.x(sites[0]),y=next.get(0).y-Point2.y(sites[0]);
+        for(int i=0;i<next.size();i++){
+            var s=next.get(i);
+            if(s.x!=Point2.x(sites[2*i])+x||s.y!=Point2.y(sites[2*i])+y||s.block.size!=sites[2*i+1])return false;
+        }
+        float wx=x*tilesize,wy=y*tilesize;
+        bounds.x+=wx;bounds.y+=wy;
+        for(int i=0;i<next.size();i++){
+            sites[2*i]=next.get(i).key();
+            Rect r=footprints.get(i);r.x+=wx;r.y+=wy;
+        }
+        for(int i=0;i<runs.size;i+=4){runs.items[i]+=wx;runs.items[i+1]+=wy;}
+        for(float[] loop:loops)for(int i=0;i<loop.length;i+=2){loop[i]+=wx;loop[i+1]+=wy;}
+        return true;
+    }
+
     OverlayShape(List<Flow.Site> list, boolean round){
+        this(list,round,true);
+    }
+
+    OverlayShape(List<Flow.Site> list, boolean round, boolean bridges){
         this.round = round;
         sites = new int[list.size()*2];
         Set<Integer> cells = new HashSet<>();
@@ -58,7 +82,7 @@ final class OverlayShape {
         }
         int islands=0;
         while(!edges.isEmpty()) if(trace(edges)) islands++;
-        if(islands>1) connect(list);
+        if(bridges&&islands>1) connect(list);
     }
 
     private static float world(int x){ return (x-.5f)*tilesize; }

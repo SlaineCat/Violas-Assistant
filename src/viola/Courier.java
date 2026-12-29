@@ -13,7 +13,7 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import static mindustry.Vars.*;
 import static viola.CourierPlan.*;
 
-/** Single-player only. All inventory changes use the same calls as LExecutor. */
+/** One dispatcher on the simulation owner. Inventory changes use the same calls as LExecutor. */
 final class Courier {
     static final String enabled="va-courier";
     private final Seq<Building> destinations=new Seq<>();
@@ -28,8 +28,7 @@ final class Courier {
     private Team team;
     private double scan,buildingUntil,clock;
     final CourierLines lines=new CourierLines();
-    private record Leg(int pos,boolean outbound){}
-    private final Map<Unit,Leg> resumeLegs=new IdentityHashMap<>();
+    private final Map<Unit,CourierMemory.Row> resumeLegs=new IdentityHashMap<>();
     final CourierMemory memory=new CourierMemory(this);
     private final CourierAirspace air=new CourierAirspace();
     private final Map<Unit,CourierDepot.Claim> retiring=new IdentityHashMap<>();
@@ -40,16 +39,14 @@ final class Courier {
     private boolean failed;
     private int waiting,shortages;
     static boolean local(){
-        return state!=null&&state.isGame()&&!state.isEditor()&&!state.gameOver&&net!=null&&!net.active()
+        return state!=null&&state.isGame()&&!state.isEditor()&&!state.gameOver&&Multiplayer.dispatch()
             &&player!=null&&player.team()!=Team.derelict&&state.rules.logicUnitControl;
     }
     void install(Coverage coverage){
         rates.install(coverage,this);
         CourierBlueprints.install();
         CourierProcessors.install(this);
-        mindustry.io.SaveVersion.addCustomChunk("violas-assistant-couriers-v1",memory);
-        Events.on(WorldLoadBeginEvent.class,e->{memory.discard();clear();});
-        Events.on(ResetEvent.class,e->{memory.discard();clear();});
+        installMemory();
         Events.run(Trigger.afterGameUpdate,()->{
             if(failed)return;
             try{update();}catch(RuntimeException|LinkageError ex){
@@ -58,8 +55,13 @@ final class Courier {
             }
         });
     }
+    void installMemory(){
+        mindustry.io.SaveVersion.addCustomChunk("violas-assistant-couriers-v1",memory);
+        Events.on(WorldLoadBeginEvent.class,e->{memory.discard();clear();});
+        Events.on(ResetEvent.class,e->{memory.discard();clear();});
+    }
     private void clear(){
-        resumeLegs.clear();lines.clear();CourierCargo.clear();retiring.clear();depot.clear();air.clear();rates.clear();supply.clear();recovery.clear();team=null;failed=false;clock=scan=buildingUntil=0;waiting=shortages=0;
+        resumeLegs.clear();lines.finishLoad();lines.clear();CourierCargo.clear();retiring.clear();depot.clear();air.clear();rates.clear();supply.clear();recovery.clear();team=null;failed=false;clock=scan=buildingUntil=0;waiting=shortages=0;
         jobs.clear();rest.clear();cooldown.clear();destinations.clear();linked.clear();needs.clear();reserved.clear();stock.clear();forecast.clear();counts.clear();
     }
     void retire(mindustry.world.blocks.logic.LogicBlock.LogicBuild p,List<CourierDepot.Claim> claims){
@@ -100,7 +102,11 @@ final class Courier {
             if(!destinations.isEmpty())memory.apply(team.data().units);
             if(!resumeLegs.isEmpty()){
                 lines.plan(team,linked,jobs,recovery,building);
-                resumeLegs.forEach((u,leg)->lines.resume(u,leg.pos,leg.outbound,jobs.get(u)));
+                lines.finishLoad();
+                resumeLegs.forEach((u,row)->{
+                    if(row.slot()>=0)lines.cursor(u,row.next());
+                    else if(row.target()!=-1&&!lines.resume(u,row.target(),row.outbound(),jobs.get(u)))legacyTarget(u,row);
+                });
                 resumeLegs.clear();
             }
             scan=now+15;
@@ -108,18 +114,18 @@ final class Courier {
             cooldown.entrySet().removeIf(e->e.getValue()<=now||!e.getKey().isValid());
         }
         rates.sample(Time.delta);supply.observe(now);
-        if(!jobs.isEmpty()||depot.active())air.update(team,now);
+        if(!jobs.isEmpty()||depot.active()){air.couriers(jobs.keySet());air.update(team,now);}
         counts.clear();
         for(var it=jobs.values().iterator();it.hasNext();){
             var trip=it.next();Unit u=trip.unit;
             int limit=CourierFleet.limit(u.type,team.data().countType(u.type),false);
-            if(u.id==trip.id&&u.isValid()&&u.team==team&&(player.unit()==u||u.lastCommanded!=trip.commandStamp||
+            if(u.id==trip.id&&u.isValid()&&u.team==team&&(CourierFleet.piloted(u)||trip.interrupted()||
                 u.controller() instanceof mindustry.ai.types.CommandAI ai&&(ai.hasCommand()||ai.attackTarget!=null||!ai.commandQueue.isEmpty()
                     ||ai.currentCommand()!=mindustry.ai.UnitCommand.moveCommand))){
                 CourierCargo.forget(u);it.remove();recovery.hold(trip);continue;
             }
             // Passive fire must not strand a courier inside a newly visible anti-air envelope.
-            if(u.id==trip.id&&limit>0&&CourierFleet.movable(u,team)&&air.danger(u)){
+            if(u.id==trip.id&&limit>0&&!(building&&CourierFleet.support(u.type)&&net.active())&&CourierFleet.movable(u,team)&&air.danger(u)){
                 trip.blocked=true;air.steer(u,u,0);counts.merge(u.type,1,Integer::sum);continue;
             }
             if(u.id!=trip.id||!CourierFleet.idle(u,team)||limit==0
@@ -165,17 +171,42 @@ final class Courier {
         depot.update(team,now,building,air);
     }
     Trip manifest(Unit u){return jobs.get(u);}
-    void continueSaved(Unit u,int target,boolean outbound){
-        if(!CourierFleet.freeMovement(u,team)||u.lastCommanded!=null)return;
-        boolean valid=adopt(u,true)||u.stack.amount==0&&u.flag==0;
-        if(valid&&target!=-1)resumeLegs.put(u,new Leg(target,outbound));
+    float remaining(double until){return (float)Math.min(36000,Math.max(0,until-clock));}
+    float cooldownLeft(Unit u){return remaining(cooldown.getOrDefault(u,0d));}
+    void continueSaved(Unit u,CourierMemory.Row row){
+        if(u==player.unit()||!CourierFleet.freeMovement(u,team)||u.lastCommanded!=null||!availableForReturn(u)
+            ||CourierFleet.limit(u.type,team.data().countType(u.type),false)<=0||u.flag!=0&&!CourierCargo.oldRoute(u,team))return;
+        var saved=row.order();
+        if(saved!=null){
+            var core=world.build(saved.core());
+            if(!validCore(core,team)||core.pos()!=saved.core()||saved.load()>u.itemCapacity()){
+                adopt(u,true);return;
+            }
+            Trip t=new Trip(u,core,saved.item());t.load=saved.load();t.picked=saved.picked();t.carried=t.picked?0:u.stack.amount;
+            t.ready=clock+saved.remaining();t.relay=saved.relay();t.line=saved.line();t.awaitingRoom=saved.waiting();
+            for(var stop:saved.stops()){
+                Building dst=world.build(stop.pos());
+                if(dst!=null&&dst.pos()==stop.pos()&&linked.contains(dst)&&dst.team==team&&CourierGoods.enabled(dst,t.item))
+                    t.stops.add(new Stop(new Key(dst,t.item),stop.amount()));
+            }
+            // Only use existing cargo, never resurrect a missing destination or its reservation.
+            if(t.stops.isEmpty()&&!saved.stops().isEmpty()){adopt(u,true);return;}
+            CourierCargo.permit(u);jobs.put(u,t);
+        }else if(!adopt(u,true)&&u.stack.amount!=0)return;
+        if(row.cooldown()>0)cooldown.put(u,clock+row.cooldown());
+        if(row.slot()>=0||row.target()!=-1){lines.prefer(u,row.slot());resumeLegs.put(u,row);}
+    }
+    private void legacyTarget(Unit u,CourierMemory.Row row){
+        var t=jobs.get(u);var dst=world.build(row.target());
+        if(t==null||!row.outbound()||dst==null||dst.pos()!=row.target()||!linked.contains(dst)||!CourierGoods.enabled(dst,t.item))return;
+        t.stops.clear();t.stops.add(new Stop(new Key(dst,t.item),t.load));
     }
     boolean owned(Unit u){
         var t=jobs.get(u);
         if(recovery.held(u)||team!=u.team||player.unit()==u)return false;
-        if(t==null)return u.stack.amount==0&&CourierCargo.permitted(u);
-        if(t.id!=u.id||t.commandStamp!=u.lastCommanded)return false;
-        return u.stack.amount>0?u.stack.item==t.item&&u.stack.amount==(t.picked?t.load:t.carried):t.line||CourierCargo.permitted(u);
+        if(t==null)return u.stack.amount==0&&(CourierCargo.permitted(u)||lines.owns(u)||cooldown.containsKey(u));
+        if(t.id!=u.id||t.interrupted())return false;
+        return u.stack.amount==(t.picked?t.load:t.carried)&&(u.stack.amount==0||u.stack.item==t.item);
     }
     boolean adopt(Unit u,boolean allowFlag){
         if(team==null||!availableForReturn(u)||!CourierCargo.canAdopt(u,team,allowFlag)||u.closestCore()==null)return false;
@@ -197,7 +228,7 @@ final class Courier {
         Trip previous=c.trip();Unit u=previous.unit;rest.remove(u);scan=0;
         if(u.stack.amount>0){
             // An interrupted route can already have replacements. Never replay stale stops.
-            previous.stops.clear();previous.commandStamp=u.lastCommanded;previous.blocked=false;
+            previous.stops.clear();previous.commandStamp=u.lastCommanded;previous.controller=u.controller();previous.blocked=false;
             previous.picked=true;previous.carried=0;previous.line=previous.relay=false;previous.load=u.stack.amount;previous.paused=previous.awaitingRoom=false;
             previous.ready=clock+delay;jobs.put(u,previous);
         }else depot.park(u,clock);
@@ -209,7 +240,7 @@ final class Courier {
         return best;
     }
     static boolean validCore(Building b,Team team){return b instanceof CoreBuild&&b.team==team&&b.isValid()&&b.items!=null;}
-    private static int supply(Building b,Item item){return Math.max(0,b.items.get(item)-Core.settings.getInt("va-courier-stock",0));}
+    private static int supply(Building b,Item item){return Math.max(0,b.items.get(item)-Math.max(0,Core.settings.getInt("va-courier-stock",CourierSettings.defaultStock)));}
     private static boolean relay(Building b,Item item,float period,float travel){
         return b.block==Blocks.overdriveDome&&travel*2>=period*(b.getMaximumAccepted(item)-2);
     }
@@ -288,12 +319,18 @@ final class Courier {
             }
             free.add(u);
         }
+        // Do not let incidental stops take a slot assigned to a scheduled circuit.
+        for(Need n:needs)if(lines.covers(n.key()))reserved.add(n.key());
         for(Need n:needs){
             var ledger=supply.ledger(n.key());
             boolean inbound=!ledger.arrivals.isEmpty();
             float leg=flight(n.core(),n.target(),UnitTypes.flare.speed);
             boolean longHaul=relay(n.target(),n.item(),n.period(),leg);
-            if(lines.covers(n.key())){supply.check(n,stock.get(n.item()),false);reserved.add(n.key());continue;}
+            if(lines.covers(n.key())){
+                supply.check(n,stock.get(n.item()),false);
+                if(!ledger.blocked&&ledger.arrivals.size()<2&&!free.isEmpty())rescue(n,ledger,free,building,now);
+                continue;
+            }
             if(!n.due()||ledger.blocked||reserved.contains(n.key())&&!inbound)continue;
             int available=stock.get(n.item());
             if(!longHaul&&inbound&&n.stock()>n.target().items.get(n.item())&&n.slack()>0)continue;
@@ -338,6 +375,31 @@ final class Courier {
             stock.put(n.item(),available-trip.load);
         }
         supply.finish(now);
+    }
+    // A fixed route is a forecast, not a guarantee. Send a separate run if a delayed
+    // carrier will use up the remaining safety margin. Do not chase an earlier delivery.
+    private void rescue(Need n,CourierSupply.Ledger ledger,List<Unit> free,boolean building,double now){
+        Building b=n.target();Item item=n.item();int have=b.items.get(item);
+        if(have>=b.getMaximumAccepted(item)||stock.get(item)<=0)return;
+        float progress=b instanceof mindustry.world.blocks.defense.OverdriveProjector.OverdriveBuild o?
+            o.useProgress/Math.max(.01f,b.timeScale()):n.period();
+        float left=have*n.period()-progress;
+        float margin=n.period()*(1+Math.min(ledger.risk,2)*.5f);
+        if(ledger.first()+margin<left)return;
+        for(var t:jobs.values())if(!t.line&&t.item==item)for(var stop:t.stops)if(stop.key().equals(n.key()))return;
+        Unit best=null;float fastest=Float.POSITIVE_INFINITY;
+        for(Unit u:free){
+            if(counts.getOrDefault(u.type,0)>=CourierFleet.limit(u.type,team.data().countType(u.type),building)||u.maxAccepted(item)<=0)continue;
+            float speed=Math.max(.1f,u.speed());
+            float eta=Math.max((float)(cooldown.getOrDefault(u,0d)-now),u.dst(n.core())/speed)+flight(n.core(),b,speed);
+            if(eta<fastest){best=u;fastest=eta;}
+        }
+        if(best==null||fastest+delay>=ledger.first()||left>fastest+margin)return;
+        var trip=new Trip(best,n);trip.relay=true;
+        trip.load=Math.min(stock.get(item),Math.min(best.maxAccepted(item),b.getMaximumAccepted(item)));
+        trip.stops.add(new Stop(n.key(),trip.load));trip.ready=cooldown.getOrDefault(best,0d);
+        depot.release(best);free.remove(best);jobs.put(best,trip);counts.merge(best.type,1,Integer::sum);
+        stock.merge(item,-trip.load,Integer::sum);
     }
     static boolean reached(Unit u,Building b){return u.within(b,logicItemTransferRange+b.block.size*tilesize/2f);}
     static int pickup(Unit u,Building b,Item item,int wanted){
@@ -413,7 +475,9 @@ final class Courier {
     }
     String summary(){return supply.summary(clock);}
     String status(){
-        if(!local())return Lang.t("仅限允许逻辑控制单位的单人地图","Single-player maps with logic unit control only");
+        if(!Multiplayer.authority())return Lang.t("联机配送由房主管理","The host manages deliveries");
+        if(!Multiplayer.dispatch())return Lang.t("联机配送已关闭","Multiplayer deliveries are off");
+        if(!local())return Lang.t("请进入允许逻辑控制单位的地图","Requires a map with logic unit control");
         if(failed)return Lang.t("派单已因错误停止","Dispatch stopped after an error");
         if(!Core.settings.getBool(enabled,false))return Lang.t("已停止派单","Dispatch off");
         return Lang.t("接入建筑 ","Linked ")+linked.size()+Lang.t("　配送中 ","   Flying ")+active()+Lang.t("　待派 ","   Waiting ")+waiting+Lang.t("　缺货 ","   Out of stock ")+shortages

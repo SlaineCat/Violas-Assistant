@@ -11,7 +11,6 @@ import arc.util.*;
 import mindustry.game.EventType.*;
 import mindustry.game.Team;
 import mindustry.gen.Building;
-import mindustry.graphics.Layer;
 import mindustry.ui.Fonts;
 import mindustry.ui.Styles;
 import mindustry.world.Block;
@@ -57,6 +56,7 @@ final class Coverage {
     private arc.input.KeyBind key,toggle;
     private final CoverageMode options=preview.mode;
     private final CoverageIntent intent=new CoverageIntent();
+    final TurretPanel turrets=new TurretPanel();
     private boolean filled;
     private int opacity=50;
     private Team team;
@@ -78,6 +78,7 @@ final class Coverage {
         if(player==null||!state.isGame()||Core.scene.hasDialog()||Core.scene.hasKeyboard()||ui.chatfrag.shown()
             ||ui.consolefrag!=null&&ui.consolefrag.shown())return;
         var in=control.input;
+        intent.command(player.team(),in.commandMode,in.selectedUnits,Time.millis());
         var action=intent.observe(in.block,in.selectPlans,player.unit().plans(),
             Core.scene.hasMouse()?Float.NaN:Core.input.mouseWorldX(),Core.input.mouseWorldY(),Core.settings.getBool("va-auto-coverage",true));
         if(key!=null&&!key.isUnset()&&Core.input.keyTap(key)){
@@ -91,8 +92,13 @@ final class Coverage {
     }
     private void open(Page requested){
         refreshTabs();
-        Page target=requested==null?tabs.first():requested;
-        if(target==null||!tabs.enabled(target)){if(intent.leaveRepair(control.input.block))close();return;}
+        Page target=requested;
+        if(requested==null){
+            var in=control.input;
+            Building pointed=Core.scene.hasMouse()?null:world.buildWorld(Core.input.mouseWorldX(),Core.input.mouseWorldY());
+            target=intent.opening(tabs,in.block,in.selectPlans,player.team(),pointed,player.unit());
+        }
+        if(!tabs.enabled(target)){if(intent.leaveRepair(control.input.block))close();return;}
         team=player.team();mode(target,requested==null);
     }
     private void refreshTabs(){
@@ -101,19 +107,17 @@ final class Coverage {
         if(fresh.equals(tabs))return;
         tabs=fresh;buttons.clearChildren();
         for(Page target:tabs.order()){
-            boolean enabled=tabs.enabled(target);
-            var cell=buttons.button(target.label(),Styles.flatTogglet,()->{if(tabs.enabled(target))mode(target,true);})
-                .disabled(!enabled).checked(b->page==target).growX().height(36);
-            if(!enabled)cell.get().color.set(Color.gray);
+            String label=Lang.en()&&target==Page.REPAIR?"Repair":target.label();
+            buttons.button(label,Styles.flatTogglet,()->{if(tabs.enabled(target))mode(target,true);})
+                .checked(b->page==target).growX().height(36);
         }
-        if(active()&&!tabs.enabled(page)){
-            if(tabs.first()==null)close();else mode(tabs.first(),true);
-        }
+        if(active()&&!tabs.enabled(page))mode(tabs.first(),true);
     }
-    boolean projectorShown(){return page!=Page.RADAR&&shown();}
+    boolean turretsShown(){return page==Page.TURRETS&&shown();}
+    boolean projectorShown(){return page.projector()&&shown();}
     boolean healing(){return heal;}
     void toggleSupply(){
-        if(active()&&page!=Page.RADAR&&options.canSwitch(heal)){options.enhanced=!options.enhanced;next=0;}
+        if(active()&&page.projector()&&options.canSwitch(heal)){options.enhanced=!options.enhanced;next=0;}
     }
     private String supplyLabel(){
         String materials=heal&&options.silicon?(options.phase?Lang.t("硅 / 相织布","Silicon / phase"):Lang.t("硅","Silicon")):Lang.t("相织布","Phase fabric");
@@ -128,7 +132,7 @@ final class Coverage {
         key=binding;toggle=supplyKey;
         filled=Core.settings.getBool("va-coverage-fill",false);
         opacity=arc.math.Mathf.clamp(Core.settings.getInt("va-coverage-opacity",50),0,100);
-        Events.on(WorldLoadBeginEvent.class,e->{close();options.reset();intent.reset();});Events.on(ResetEvent.class,e->{close();options.reset();intent.reset();});
+        Events.on(WorldLoadBeginEvent.class,e->reset());Events.on(ResetEvent.class,e->reset());
         Events.run(Trigger.drawOver,()->{
             if(!active())return;
             if(player==null||team!=player.team()||!state.isGame()){close();return;}
@@ -148,17 +152,18 @@ final class Coverage {
             p.collapser(body->{
                 body.defaults().growX().padTop(5);
                 body.add(buttons=new Table()).row();
+                body.collapser(turrets::add,false,()->page==Page.TURRETS).row();
                 body.collapser(t->{
                     t.check(Lang.t("范围线","Ranges"),ranges,v->ranges=v).growX();
                     t.check("",labels,v->labels=v).growX().update(b->b.setText(heal?Lang.t("每秒恢复 %","Repair %/s"):Lang.t("倍率数字","Multipliers")));
-                },false,()->page!=Page.RADAR).row();
+                },false,()->page.projector()).row();
                 body.collapser(t->t.button("",this::toggleSupply).update(b->b.setText(supplyLabel())).growX().height(34),
-                    false,()->page!=Page.RADAR&&options.canSwitch(heal)).row();
-                body.table(t->{
+                    false,()->page.projector()&&options.canSwitch(heal)).row();
+                body.collapser(t->{
                     t.check(Lang.t("填充范围","Fill areas"),filled,v->{filled=v;Core.settings.put("va-coverage-fill",v);}).left();
                     t.slider(0,100,1,opacity,v->{opacity=(int)v;Core.settings.put("va-coverage-opacity",opacity);}).growX().padLeft(6);
                     t.label(()->opacity+"%").width(58).right();
-                }).row();
+                },false,()->page!=Page.TURRETS).row();
                 body.label(()->summary).width(318).wrap().left().row();
                 body.collapser(grid->{
                     for(int row=0;row<2;row++){
@@ -175,16 +180,17 @@ final class Coverage {
                 body.collapser(t->{
                     t.image().color(Color.gray).height(1).growX().row();
                     t.label(()->detail).width(318).wrap().minHeight(88).left();
-                },false,()->page!=Page.RADAR).row();
+                },false,()->page.projector()).row();
             },false,()->!folded).growX();
         }).minWidth(338).padLeft(8);
     }
+    private void reset(){close();options.reset();intent.reset();turrets.reset();}
     private void mode(Page target,boolean manual){
         intent.opened(target,manual);page=target;heal=page==Page.REPAIR;
         numbers.clear();next=0;legend=summary=detail="";
-        if(page==Page.RADAR){
+        if(!page.projector()){
             map.clear();preview.clear();visible.clear();hover=null;
-            legend=radarLegend();
+            if(page==Page.RADAR)legend=radarLegend();
         }
     }
     static String radarLegend(){
@@ -278,6 +284,7 @@ final class Coverage {
     }
     private void draw(){
         if(Time.millis()>=nextTabs){refreshTabs();if(!active())return;}
+        if(page==Page.TURRETS)return; // Threats owns the shared scan and paints the chosen layers.
         if(page==Page.RADAR){drawRadar();return;}
         long now=System.nanoTime()/1_000_000L;
         boolean due=now>=next;
@@ -290,7 +297,7 @@ final class Coverage {
         detail=inspect(hover);
         float z=Draw.z(),stroke=Lines.getStroke();saved.set(Draw.getColor());mix.set(Draw.getMixColor());
         try{
-            Draw.mixcol();Draw.z(Layer.overlayUI+.12f);
+            Draw.mixcol();Draw.z(InfoLayer.base()+.12f);
             Draw.color(Color.black,.45f);Fill.rect(view.x+view.width/2,view.y+view.height/2,view.width,view.height);
             if(filled&&opacity>0){
                 for(var s:map.sources.values())area(s.owner().block,s.owner().x,s.owner().y,true,false,false);
@@ -330,7 +337,7 @@ final class Coverage {
         preview.collectRadar(team,view);
         float z=Draw.z(),stroke=Lines.getStroke();saved.set(Draw.getColor());mix.set(Draw.getMixColor());
         try{
-            Draw.mixcol();Draw.z(Layer.overlayUI+.12f);
+            Draw.mixcol();Draw.z(InfoLayer.base()+.12f);
             // Use the team index, including sources outside the camera whose circles cross it.
             for(int pass=filled&&opacity>0?0:1;pass<=1;pass++){
                 for(var group:team.data().buildingTypes)if(group.key instanceof Radar){

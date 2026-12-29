@@ -97,6 +97,55 @@ public final class CourierAirspaceChecks {
         pristine();Groups.unit.add(new Flyer(UnitTypes.horizon,enemy,560,400));air.update(us,0);
         assert air.steer(u,goal,40):"ground-only weapon";
     }
+    static java.util.Set<Unit> formation(float speed){
+        var units=new java.util.HashSet<Unit>();
+        // Two packed ranks with a central lane wide enough for individual avoidance to fly straight.
+        for(int i=-4;i<=4;i++)for(int j=-4;j<=4;j++)if(Math.abs(j)>=2){
+            var v=new Flyer(UnitTypes.flare,us,560+i*16,400+j*16);v.vel.y=speed;
+            Groups.unit.add(v);units.add(v);
+        }
+        return units;
+    }
+    static void crowds(){
+        for(float speed:new float[]{0,.12f}){
+            pristine();var group=formation(speed);var u=start();
+            if(speed>0)gun(560,250,135,false);
+            for(int tick=0;tick<650&&!u.within(goal,40);tick++){
+                var tree=us.data().tree();tree.clear();
+                for(var v:group){v.y+=speed;tree.insert(v);}
+                air.update(us,tick);assert !air.danger(u);air.steer(u,goal,40);u.advance();
+                if(Math.abs(u.x-560)<=64)assert Math.abs(u.y-400-speed*(tick+1))>72:"threaded formation "+u.x+","+u.y;
+                if(speed>0)assert u.dst(560,250)>135+u.hitSize/2:"yielded into AA";
+            }
+            assert u.within(goal,40):"formation stalled "+u.x+","+u.y;
+        }
+        pristine();var group=formation(0);var u=start();air.couriers(group);air.update(us,0);
+        var ref=start();ref.command().moveTo(goal,0,20);ref.command().faceMovement();
+        assert air.steer(u,goal,40)&&u.vel.equals(ref.vel)&&u.rotation==ref.rotation:"couriers blocked one another";
+        air.couriers(java.util.Set.of());air.update(us,15);u=start();assert air.steer(u,goal,40)&&u.rotation!=ref.rotation;
+        Groups.unit.clear();air.update(us,30);u.rotation=start().rotation;u.vel.setZero();
+        assert air.steer(u,goal,40)&&u.rotation==ref.rotation&&u.vel.equals(ref.vel):"stale crowd";
+        // Endpoint permission belongs to one flight and one connected formation, not the whole map.
+        var space=new CourierPath(0,0,1280,800);
+        for(int shift:new int[]{0,320})for(var v:group){v.x+=shift;space.crowds.add(v);}
+        space.crowds.finish();space.crowds.endpoints(560,400,1040,400,16);
+        assert space.passable(560,400,720,400,16)&&!space.passable(560,400,1040,400,16);
+        space.crowds.endpoints(80,400,1040,400,16);
+        assert !space.passable(80,400,720,400,16):"stale endpoint permission";
+        pristine();group=formation(0);
+        for(int x=496;x<=624;x+=16)for(int y=384;y<=416;y+=16){
+            var v=new Flyer(UnitTypes.flare,us,x,y);Groups.unit.add(v);group.add(v);
+        }
+        for(var v:group)us.data().tree().insert(v);
+        int tick=0;
+        for(var dest:new Vec2[]{new Vec2(560,400),goal}){
+            for(int i=0;i<450&&!u.within(dest,12);i++){
+                air.update(us,tick++);assert !air.danger(u);air.steer(u,dest,12);u.advance();
+            }
+            assert u.within(dest,12):"cannot enter or exit formation "+u.x+","+u.y;
+        }
+        gun(560,400,110,false);air.update(us,tick);assert !air.steer(u,new Vec2(560,400),12):"crowd exemption bypassed AA";
+    }
     static void geometry(){
         // Independent of map area: a long diagonal with overlapping guns and a bounded failed search.
         var map=new CourierPath(0,0,12000,12000);var path=new java.util.ArrayList<Vec2>();
@@ -120,6 +169,6 @@ public final class CourierAirspaceChecks {
         Groups.init();content=new ContentLoader();state=new GameState();world=new World();net=new Net(null);
         mindustry.graphics.CacheLayer.init();content.createBaseContent();content.init();world.resize(160,100).fill();
         player=Player.create();player.team(us);state.set(GameState.State.playing);Time.delta=1;
-        clearAndTraffic();guns();units();geometry();System.out.println("PASS: native courier steering, traffic, AA, fog, radius, escape and wait");
+        clearAndTraffic();guns();units();geometry();crowds();System.out.println("PASS: native courier steering, traffic, crowds, AA, fog, radius, escape and wait");
     }
 }
